@@ -4,6 +4,8 @@ LotBound computes an exact finite-population upper bound after a stratified rand
 
 ![LotBound report showing 95% upper bounds of 776 and 147 exceptions for two 200-item warehouse sampling plans.](assets/warehouse-report.png)
 
+[Download the standalone HTML demo](assets/warehouse-report.html?raw=1) and open it in a browser.
+
 Both plans inspect **200 of 10,000** units in a synthetic warehouse. The uneven plan leaves **776** exceptions within the 95% upper bound. A proportional allocation of the same effort lowers the bound to **147**. Under the uneven plan, placing all 776 exceptions in Returns has a **5.000200%** chance of producing zero findings. With 777 exceptions, even the most favorable placement misses them all less than 5% of the time.
 
 | Sampling allocation | Upper count | First excluded count | Worst-case miss chance at first excluded count |
@@ -25,9 +27,18 @@ Open `build/report.html` in a browser. The same command writes `build/uneven.jso
 
 To install the command into the project's virtual environment with [uv](https://docs.astral.sh/uv/), run `uv sync --locked --no-dev`, then use `uv run --no-dev lotbound` as shown below. An installed wheel also provides the `lotbound` command and both demo plans.
 
+From a Git checkout, install the locked development dependencies and run the test suite.
+
+```sh
+uv sync --locked
+uv run --locked pytest -q
+```
+
+The contributor guide includes the full Linux CI and release checks. [Contributing](CONTRIBUTING.md)
+
 ## Use your own inspection
 
-Prepare a UTF-8 CSV containing one row per stratum. Enter zero in the `exceptions` column after a zero-finding inspection. Set `sample` to zero for an unsampled stratum and include it in the population.
+Prepare a UTF-8 CSV up to 128 KiB with one row per stratum. Use the exact header and column order shown below. LotBound trims leading and trailing whitespace from stratum names before checking uniqueness. Enter zero in the `exceptions` column after a zero-finding inspection. Set `sample` to zero for an unsampled stratum and include it in the population.
 
 ```csv
 stratum,population,sample,exceptions
@@ -40,10 +51,19 @@ Save this as `plan.csv`, then run:
 ```sh
 uv run --no-dev lotbound audit plan.csv --alpha 0.05 \
   --certificate build/audit.json --report build/audit.html
-uv run --no-dev lotbound verify build/audit.json --plan plan.csv
+uv run --no-dev lotbound verify build/audit.json --plan plan.csv --alpha 0.05
 ```
 
-This example prints an upper count of **4** and a first excluded count of **5**. The certificate contains exact rational probabilities and placements at both the retained and excluded endpoints. The verifier checks the two placements by local exchange inequalities and recomputes their probabilities without rerunning the allocation search. With `--plan`, it also checks the design against the CSV. [Certificate fields and verification](docs/certificate.md).
+This example prints an upper count of **4** and a first excluded count of **5**. The certificate contains exact rational probabilities and placements at both the retained and excluded endpoints. The verifier checks the two placements by local exchange inequalities and recomputes their probabilities without rerunning the allocation search. Verification prints the recorded risk threshold. Use `--plan` and `--alpha` to require a match with the agreed design and risk threshold. [Certificate fields and verification](docs/certificate.md).
+
+### Compare two plans
+
+Pass two zero-finding CSVs with the same stratum names and population sizes. Sample sizes and row order can differ. The command prints each sample budget and its bound at a shared risk threshold. Add `--report` for a side-by-side report.
+
+```sh
+uv run --no-dev lotbound compare src/lotbound/data/warehouse-uneven.csv \
+  src/lotbound/data/warehouse-balanced.csv --alpha 0.05 --report build/comparison.html
+```
 
 ### Python
 
@@ -65,13 +85,13 @@ assert verify(result)
 - The result is a one-sided frequentist confidence bound for the total number of exceptional units across the strata. The upper endpoint is inclusive. A total is excluded when its maximum miss probability is at most `alpha`.
 - The model covers a single inspection with zero observed exceptions. Positive findings, sequential stopping, unequal selection probabilities within a stratum, measurement error, and weighted severities require different methods.
 - Inputs support 1 to 128 strata and up to 1,000,000 units in total. Use unique, printable stratum names of up to 64 characters. The CLI takes `alpha` as a decimal with up to 12 places. Large arbitrary-total API queries can require large exact integers.
-- The report gives a hypothetical allocation consistent with the evidence at the upper bound. Displayed percentages are rounded. The JSON certificate contains the exact fractions.
+- The report gives a hypothetical allocation consistent with the evidence at the upper bound. Nominal confidence is exact for CLI decimal thresholds. Miss probabilities are rounded for display, and endpoint labels show their exact relation to alpha. The certificate contains the exact fractions.
 
 ## Method and validation
 
 The no-finding probability in a stratum is hypergeometric. Adding another exception multiplies this probability by a decreasing factor. Selecting the largest factors across strata gives the exact maximum, and a binary search finds its crossing of the risk threshold. LotBound ranks the factors with integers and compares probabilities as exact fractions. [Derivation, complexity, and sources](docs/method.md).
 
-The tests enumerate small populations and samples to check exact maximum probabilities and coverage. They also compare 33 values against base R, including two published stratified designs. One printed endpoint differs from the exact first-excluded count under the paper's convention. The method notes give both exact boundaries. [Reference examples and reproduction](docs/method.md#reference-checks).
+The tests enumerate small populations and samples to check exact maximum probabilities and coverage. They also compare 33 values against base R, including two published stratified designs. One printed endpoint differs from the exact first-excluded count under the paper's convention. The method notes give both exact boundaries. [Reference examples and reproduction](docs/method.md#reference-checks), [reproducible timings](docs/method.md#reproduce-the-performance-measurements).
 
 ## Related tools
 

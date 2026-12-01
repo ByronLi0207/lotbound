@@ -1,6 +1,6 @@
 # LotBound certificate, version 1
 
-A certificate is a UTF-8 JSON object with exactly these fields.
+A certificate is a UTF-8 JSON file up to 2 MiB containing an object with exactly these fields.
 
 | Field | Meaning |
 | --- | --- |
@@ -12,4 +12,4 @@ A certificate is a UTF-8 JSON object with exactly these fields.
 
 Each witness contains `defects`, an array of integer counts in strata order, and `probability`, a fraction record. A fraction record has exactly two string fields, `numerator_hex` and `denominator_hex`. These are reduced, nonnegative lowercase hexadecimal integers without a prefix or leading zeroes. The denominator is strictly positive. Hexadecimal strings allow large exact integers to travel through JSON parsers without loss of precision. The witness total is the sum of its counts.
 
-Run `lotbound verify certificate.json` to check feasibility, exact probabilities, allocation optimality, and the risk boundary. Add `--plan plan.csv` to compare the recorded strata with the original plan. A certificate attests to the calculation for its stated inputs. Preserve the source inspection record separately if you need evidence of how units were selected and classified.
+Run `lotbound verify certificate.json` to check feasibility, exact probabilities, allocation optimality, and the risk boundary. Successful verification prints the recorded `alpha` as a percentage. Add `--plan plan.csv` to require the same ordered strata as the original plan. Add `--alpha 0.05` to require the same exact risk threshold, parsed as a decimal. Both checks can be used together. A certificate attests to the calculation for its stated inputs. Preserve the source inspection record separately if you need evidence of how units were selected and classified.

@@ -1,4 +1,5 @@
 import unittest
+from fractions import Fraction
 from html import escape
 from html.parser import HTMLParser
 
@@ -77,3 +78,32 @@ class ReportTests(unittest.TestCase):
         self.assertIn("100%", html)
         self.assertNotIn("Comparison sample allocation", html)
         self.assertIn("Full population is within the bound", html)
+
+    def test_uses_exact_nominal_confidence_for_a_small_decimal_alpha(self):
+        result = audit([Stratum("North", 5, 5)], alpha="0.000000000001")
+
+        html = render_report(result)
+
+        self.assertIn("99.9999999999% confidence", html)
+        self.assertIn("0.0000000001%", html)
+        self.assertIn("below alpha", html)
+
+    def test_distinguishes_endpoints_that_round_to_the_same_probability(self):
+        population, remaining = 1_000_000, 549
+        alpha = Fraction(remaining * (remaining - 1), population * (population - 1))
+        result = audit([Stratum("North", population, 2)], alpha=alpha)
+
+        html = render_report(result).lower()
+
+        self.assertEqual(html.count("\u22480.00003%</strong>"), 2)
+        self.assertIn("above alpha", html)
+        self.assertIn("equals alpha", html)
+
+    def test_only_synthetic_comparison_is_labeled_synthetic(self):
+        primary = audit([Stratum("North", 10, 4)])
+        comparison = audit([Stratum("North", 10, 5)])
+
+        html = render_report(primary, comparison=comparison, synthetic=True)
+
+        self.assertIn("Synthetic warehouse data", html)
+        self.assertNotIn("Synthetic warehouse data", render_report(primary, comparison=comparison))

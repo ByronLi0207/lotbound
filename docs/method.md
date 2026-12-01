@@ -41,6 +41,24 @@ The paper prints counts of 14 and 28. The first is the first excluded count unde
 
 The broader stratified inference framework maximizes exact probabilities over allocations. Related zero-hit products and decreasing marginal factors also appear in work on stratified election audits. LotBound applies this structure to fixed-size samples and unweighted binary units. [Wendell and Schmee, 1996](https://doi.org/10.1080/01621459.1996.10476950), [Higgins, Rivest and Stark, 2011](https://doi.org/10.2202/2151-7509.1031).
 
+## Reproduce the performance measurements
+
+Run this standard-library benchmark from the repository root.
+
+```sh
+PYTHONPATH=src python3 scripts/benchmark.py
+```
+
+The two audit timings are medians of five runs at `alpha = 0.05`. The fixed-total query was timed once per environment. Every case has one million population units.
+
+| Operation | Design | Ubuntu 24.04 ARM64, CPython 3.12.13 | macOS ARM64, CPython 3.9.6 |
+| --- | --- | ---: | ---: |
+| Audit, sparse | 4 strata, 250 sampled in total | 0.82 ms | 1.20 ms |
+| Audit, dense | 125 strata, 500,000 sampled in total | 12.50 ms | 18.93 ms |
+| Fixed-total query | 1 stratum, 500,000 sampled, 100,000 exceptions | 0.625 s | 7.691 s |
+
+The fixed-total query returns an exact probability with a 137,849-bit numerator and a 245,880-bit denominator. The audit can skip many large combinations with the risk-threshold bound described above. Query time depends on the allocation, the size of the exact integers, and the Python build.
+
 ## License of examples
 
 The warehouse CSVs, exhaustive test populations, and R fixture are distributed with the project under the MIT license. The fixture is regenerated from formulas, with two population and sample size pairs transcribed from the cited published examples.

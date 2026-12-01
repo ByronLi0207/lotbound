@@ -1,0 +1,35 @@
+"""Format exact risks and confidence levels for terminal and HTML reports."""
+
+from fractions import Fraction
+
+
+def _percent_label(scaled: int, places: int) -> str:
+    whole, remainder = divmod(scaled, 10 ** places)
+    if remainder == 0:
+        return f"{whole}%"
+    return f"{whole}.{remainder:0{places}d}".rstrip("0") + "%"
+
+
+def percent(value: Fraction, *, places: int = 6, approximate_prefix: str = "") -> str:
+    """Label a proportion as a percent without rounding a positive value to zero or one."""
+    scale = 10 ** places
+    scaled = value * 100 * scale
+    rounded = round(scaled)
+    if 0 < value < 1:
+        if rounded == 0:
+            return "<" + _percent_label(1, places)
+        if rounded == 100 * scale:
+            return ">" + _percent_label(100 * scale - 1, places)
+    label = _percent_label(rounded, places)
+    return approximate_prefix + label if scaled != rounded else label
+
+
+def nominal_percent(value: Fraction) -> str:
+    """Preserve all decimal risk digits accepted by the CLI."""
+    return percent(value, places=12, approximate_prefix="approximately ")
+
+
+def risk_relation(probability: Fraction, alpha: Fraction) -> str:
+    if probability == alpha:
+        return "equals alpha"
+    return "above alpha" if probability > alpha else "below alpha"

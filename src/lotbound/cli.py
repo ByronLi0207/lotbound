@@ -3,14 +3,14 @@
 import argparse
 import os
 import re
-from decimal import Decimal, localcontext
 from fractions import Fraction
 from importlib.resources import files
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Optional, Sequence
 
-from .core import AuditResult, audit
+from .core import DEFAULT_ALPHA, AuditResult, audit
+from .display import nominal_percent, percent, risk_relation
 from .exchange import certificate_text, read_certificate, read_plan, read_plan_file
 from .report import render_report
 
@@ -34,25 +34,25 @@ def _write_text(path: Path, text: str) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def _display_percent(ratio: Fraction) -> str:
-    with localcontext() as context:
-        context.prec = 16
-        return f"{Decimal(ratio.numerator) * 100 / Decimal(ratio.denominator):.9g}%"
-
-
 def _summary(result: AuditResult) -> None:
     population = sum(item.population for item in result.strata)
     sample = sum(item.sample for item in result.strata)
-    confidence = _display_percent(1 - result.alpha)
+    confidence = nominal_percent(1 - result.alpha)
+    upper = result.upper
     print(f"Population: {population:,} | Inspected: {sample:,} | Observed exceptions: 0")
-    print(f"Upper bound: {result.upper.total:,} ({_display_percent(Fraction(result.upper.total, population))})"
+    print(f"Upper bound: {upper.total:,} ({percent(Fraction(upper.total, population))})"
           f" at {confidence} confidence")
+    upper_risk = percent(upper.probability, approximate_prefix="about ")
+    print(f"At upper bound: worst-case miss probability {upper_risk}, "
+          f"{risk_relation(upper.probability, result.alpha)}.")
     excluded = result.first_excluded
     if excluded is None:
         print("Every feasible total survives at this risk threshold.")
     else:
+        excluded_risk = percent(excluded.probability, approximate_prefix="about ")
         print(f"First excluded total: {excluded.total:,} "
-              f"(worst-case miss probability {_display_percent(excluded.probability)})")
+              f"(worst-case miss probability {excluded_risk}, "
+              f"{risk_relation(excluded.probability, result.alpha)})")
 
 
 def _audit_file(args: argparse.Namespace) -> None:
@@ -67,11 +67,30 @@ def _audit_file(args: argparse.Namespace) -> None:
     _summary(result)
 
 
+def _compare_files(args: argparse.Namespace) -> None:
+    if args.report and args.report.resolve() in {args.primary.resolve(), args.comparison.resolve()}:
+        raise ValueError("The report must use a path distinct from both plans.")
+    primary = audit(read_plan_file(args.primary), args.alpha)
+    comparison = audit(read_plan_file(args.comparison), args.alpha)
+    report = render_report(primary, comparison=comparison)
+    if args.report:
+        _write_text(args.report, report)
+    print("Primary sample allocation")
+    _summary(primary)
+    print()
+    print("Comparison sample allocation")
+    _summary(comparison)
+
+
 def _verify_file(args: argparse.Namespace) -> None:
     result = read_certificate(args.certificate)
+    if args.alpha is not None and result.alpha != args.alpha:
+        raise ValueError(f"Certificate alpha {nominal_percent(result.alpha)} "
+                         f"differs from expected alpha {nominal_percent(args.alpha)}.")
     if args.plan and result.strata != read_plan_file(args.plan):
         raise ValueError("Certificate strata differ from the supplied plan.")
     print(f"Verified certificate: upper bound {result.upper.total:,}.")
+    print(f"Risk threshold (alpha): {nominal_percent(result.alpha)}.")
     if args.plan:
         print("Certificate strata match the supplied plan.")
 
@@ -82,7 +101,7 @@ def _demo(args: argparse.Namespace) -> None:
         uneven = audit(read_plan(source))
     with data.joinpath("warehouse-balanced.csv").open("r", encoding="utf-8", newline="") as source:
         balanced = audit(read_plan(source))
-    _write_text(args.output / "report.html", render_report(uneven, comparison=balanced))
+    _write_text(args.output / "report.html", render_report(uneven, comparison=balanced, synthetic=True))
     _write_text(args.output / "uneven.json", certificate_text(uneven))
     _write_text(args.output / "balanced.json", certificate_text(balanced))
     print("Uneven warehouse allocation")
@@ -101,14 +120,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("audit", help="Compute a bound from a zero-exception CSV plan.")
     run.add_argument("plan", type=Path)
-    run.add_argument("--alpha", type=_decimal_alpha, default=Fraction(1, 20),
+    run.add_argument("--alpha", type=_decimal_alpha, default=DEFAULT_ALPHA,
                      help="risk threshold as an exact decimal (default: 0.05)")
     run.add_argument("--certificate", type=Path, help="write a JSON certificate")
     run.add_argument("--report", type=Path, help="write a self-contained HTML report")
     run.set_defaults(handler=_audit_file)
+    compare = commands.add_parser("compare", help="Compare two zero-exception plans.")
+    compare.add_argument("primary", type=Path)
+    compare.add_argument("comparison", type=Path)
+    compare.add_argument("--alpha", type=_decimal_alpha, default=DEFAULT_ALPHA,
+                         help="shared risk threshold as an exact decimal (default: 0.05)")
+    compare.add_argument("--report", type=Path, help="write a self-contained comparison report")
+    compare.set_defaults(handler=_compare_files)
     check = commands.add_parser("verify", help="Validate an exact JSON certificate.")
     check.add_argument("certificate", type=Path)
     check.add_argument("--plan", type=Path, help="verify that the certificate matches this CSV")
+    check.add_argument("--alpha", type=_decimal_alpha,
+                       help="verify that the certificate matches this exact risk threshold")
     check.set_defaults(handler=_verify_file)
     sample = commands.add_parser("demo", help="Reproduce the bundled warehouse example.")
     sample.add_argument("--output", type=Path, default=Path("build"), help="output directory")

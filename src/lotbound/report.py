@@ -5,6 +5,7 @@ from html import escape
 from typing import Optional
 
 from .core import AuditResult
+from .display import nominal_percent, percent, risk_relation
 
 
 _CSS = """
@@ -25,21 +26,23 @@ _CSS = """
 * { box-sizing: border-box; }
 body { margin: 0; }
 main { width: min(100% - 64px, 1120px); margin: 0 auto; padding: 26px 0 28px; }
-header, .brand, .metric, .legend, .module-title, .bound-edge {
+header, .brand, .metric, .legend, .module-title, .metric-context {
   display: flex;
   align-items: center;
 }
 header { justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); padding-bottom: 14px; }
 .brand { gap: 10px; font-size: 18px; font-weight: 760; letter-spacing: -.03em; }
+.brand, .emblem { flex-shrink: 0; }
 .emblem { display: inline-flex; align-items: end; gap: 3px; width: 29px; height: 29px; padding: 7px; border-radius: 8px; background: #203c34; }
 .emblem span { flex: 1; background: #caeea3; height: 40%; border-radius: 1px; }
 .emblem span:nth-child(2) { height: 70%; }
 .emblem span:nth-child(3) { height: 100%; }
-.badge { padding: 5px 10px; border: 1px solid #c8d3bf; border-radius: 6px; color: #355346; background: #eef2e7; font-size: 12px; font-weight: 690; }
+.badge { min-width: 0; padding: 5px 10px; border: 1px solid #c8d3bf; border-radius: 6px; color: #355346; background: #eef2e7; font-size: 12px; font-weight: 690; overflow-wrap: anywhere; }
 .intro { margin: 26px 0 20px; }
 h1, h2, p, dl, dd { margin: 0; }
 h1 { font-size: clamp(28px, 4.5vw, 49px); font-weight: 740; letter-spacing: -.053em; line-height: 1.12; }
 .intro p { margin-top: 7px; font-size: 15px; color: var(--muted); line-height: 1.45; }
+.intro strong { color: var(--ink); }
 .bounds, .details { display: grid; gap: 14px; }
 .bounds.compared { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .card { min-width: 0; border-radius: 14px; padding: 19px 22px 16px; border: 1px solid var(--line); }
@@ -71,6 +74,8 @@ h1 { font-size: clamp(28px, 4.5vw, 49px); font-weight: 740; letter-spacing: -.05
   overflow-wrap: anywhere;
 }
 .metric-caption { font-size: 14px; font-weight: 650; color: var(--card-muted); }
+.metric-context { flex-wrap: wrap; gap: 3px 13px; align-items: baseline; }
+.sample-size { color: var(--card-muted); font-size: 12px; }
 .metric-rate {
   padding: 5px 8px;
   border-radius: 5px;
@@ -80,10 +85,9 @@ h1 { font-size: clamp(28px, 4.5vw, 49px); font-weight: 740; letter-spacing: -.05
   font-weight: 700;
 }
 .bound-edge {
-  align-items: baseline;
-  flex-wrap: wrap;
-  column-gap: 17px;
-  row-gap: 2px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
   margin-top: 12px;
   padding-top: 10px;
   border-top: 1px solid var(--card-line);
@@ -92,6 +96,9 @@ h1 { font-size: clamp(28px, 4.5vw, 49px); font-weight: 740; letter-spacing: -.05
   line-height: 1.4;
 }
 .bound-edge strong { color: var(--card-accent); font-weight: 700; }
+.edge-title { font-weight: 700; }
+.edge-caption { white-space: nowrap; }
+.edge-relation { color: var(--card-accent); font-weight: 650; }
 .details { grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr); margin-top: 15px; }
 .module { min-width: 0; padding: 17px 17px 15px; border: 1px solid var(--line); border-radius: 13px; background: var(--panel); }
 .module-title { align-items: flex-start; justify-content: space-between; gap: 6px 14px; flex-wrap: wrap; }
@@ -140,6 +147,7 @@ tfoot th, tfoot td { border-bottom: 0; font-weight: 740; }
   color: #3f554b;
   font-size: 12px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .methods h2 { display: inline; font-size: inherit; font-weight: 750; color: var(--ink); }
 .methods p { display: inline; margin-left: 5px; }
@@ -168,17 +176,6 @@ tfoot th, tfoot td { border-bottom: 0; font-weight: 740; }
 """
 
 
-def _percentage(value: Fraction, places: int = 2) -> str:
-    scale = 10**places
-    rounded = round(value * 100 * scale)
-    if value > 0 and rounded == 0:
-        return f"&lt;{1 / scale:.{places}f}%"
-    if value < 1 and rounded == 100 * scale:
-        return f"&gt;{100 - 1 / scale:.{places}f}%"
-    whole, remainder = divmod(rounded, scale)
-    return f"{whole}.{remainder:0{places}d}".rstrip("0").rstrip(".") + "%"
-
-
 def _quantity(observed: int, comparison: Optional[int]) -> str:
     if comparison is None:
         return f"{observed:,}"
@@ -189,23 +186,31 @@ def _quantity(observed: int, comparison: Optional[int]) -> str:
     )
 
 
+def _endpoint_probability(probability: Fraction, alpha: Fraction) -> str:
+    label = percent(probability, approximate_prefix="≈")
+    relation = risk_relation(probability, alpha)
+    return (
+        f'<p><strong>{escape(label)}</strong> <span class="edge-caption">chance of zero</span></p>'
+        f'<p class="edge-relation">{relation}</p>'
+    )
+
+
 def _card(result: AuditResult, title: str, variant: str) -> str:
     population = sum(stratum.population for stratum in result.strata)
     sample = sum(stratum.sample for stratum in result.strata)
     upper = result.upper
     excluded = result.first_excluded
     fraction = (
-        f'<span class="metric-rate">{_percentage(Fraction(upper.total, population))}'
+        f'<span class="metric-rate">{escape(percent(Fraction(upper.total, population), places=2))}'
         " of population</span>"
         if population
         else ""
     )
-    probability = _percentage(upper.probability, places=6)
     excluded_text = (
-        f"<span>First excluded <strong>{excluded.total:,}</strong>"
-        f" · {_percentage(excluded.probability, places=6)} chance of zero</span>"
+        f'<div><p class="edge-title">First excluded <strong>{excluded.total:,}</strong></p>'
+        f"{_endpoint_probability(excluded.probability, result.alpha)}</div>"
         if excluded is not None
-        else "<span>Full population is within the bound</span>"
+        else "<p>Full population is within the bound</p>"
     )
     return f"""
       <article class="card {variant}">
@@ -214,10 +219,15 @@ def _card(result: AuditResult, title: str, variant: str) -> str:
           <strong class="big-number">{upper.total:,}</strong>
           {fraction}
         </div>
-        <p class="metric-caption">Upper count of exceptions</p>
+        <div class="metric-context">
+          <p class="metric-caption">Upper count of exceptions</p>
+          <p class="sample-size">{sample:,} inspected / {population:,} units</p>
+        </div>
         <div class="bound-edge">
-          <span><strong>{sample:,}</strong> inspected / {population:,} units</span>
-          <span>At bound <strong>{probability}</strong> chance of zero</span>
+          <div>
+            <p class="edge-title">At bound</p>
+            {_endpoint_probability(upper.probability, result.alpha)}
+          </div>
           {excluded_text}
         </div>
       </article>"""
@@ -225,18 +235,21 @@ def _card(result: AuditResult, title: str, variant: str) -> str:
 
 def _coverage_bar(coverage: Fraction, max_coverage: Fraction, variant: str) -> str:
     width = float(coverage / max_coverage) * 100 if max_coverage else 0
+    label = "Comparison" if variant == "comparison" else "Primary"
     return f"""
             <span class="series">
-              <span class="sr-only">{variant.capitalize()} coverage </span>
+              <span class="sr-only">{label} coverage </span>
               <span class="track" aria-hidden="true">
                 <span class="fill {variant}" style="width:{width:.6f}%"></span>
               </span>
-              <span class="series-value">{_percentage(coverage)}</span>
+              <span class="series-value">{escape(percent(coverage, places=2))}</span>
             </span>"""
 
 
-def render_report(result: AuditResult, *, comparison: Optional[AuditResult] = None) -> str:
-    """Render one zero-exception audit or compare two plans for the same population."""
+def render_report(
+    result: AuditResult, *, comparison: Optional[AuditResult] = None, synthetic: bool = False
+) -> str:
+    """Render an audit, with optional comparison and bundled synthetic demo labeling."""
     compared = comparison is not None
     comparison_rows = {}
     if comparison is not None:
@@ -251,7 +264,7 @@ def render_report(result: AuditResult, *, comparison: Optional[AuditResult] = No
             for stratum, defects in zip(comparison.strata, comparison.upper.defects)
         }
 
-    title = "Observed sample allocation" if compared else "Sample allocation"
+    title = "Primary sample allocation" if compared else "Sample allocation"
     cards = _card(result, title, "observed")
     if comparison is not None:
         cards += _card(comparison, "Comparison sample allocation", "comparison")
@@ -296,23 +309,26 @@ def render_report(result: AuditResult, *, comparison: Optional[AuditResult] = No
         else None
     )
     comparison_upper = comparison.upper.total if comparison is not None else None
-    confidence = _percentage(1 - result.alpha, places=6)
+    confidence = escape(nominal_percent(1 - result.alpha))
+    alpha = escape(nominal_percent(result.alpha))
+    synthetic_label = "<strong>Synthetic warehouse data.</strong> " if synthetic else ""
     legend = (
         """<div class="legend" aria-label="Chart legend">
-             <span><i class="swatch observed" aria-hidden="true"></i>Observed</span>
+             <span><i class="swatch observed" aria-hidden="true"></i>Primary</span>
              <span><i class="swatch comparison" aria-hidden="true"></i>Comparison</span>
            </div>"""
         if compared
         else ""
     )
     chart_note = (
-        f"Share of units inspected within each stratum. Shared scale 0 to {_percentage(max_coverage)}."
+        f"Share of units inspected within each stratum. "
+        f"Shared scale 0 to {escape(percent(max_coverage, places=2))}."
         if max_coverage
         else "Each stratum has zero sampled units."
     )
     table_note = "At bound shows a placement that maximizes the chance of zero detections."
     if compared:
-        table_note = "Paired values show observed / comparison. " + table_note
+        table_note = "Paired values show primary / comparison. " + table_note
     intro = (
         "Exact one-sided confidence bounds for two sampling plans on the same population, "
         "shown for the zero-detection outcome under each plan."
@@ -339,10 +355,9 @@ def render_report(result: AuditResult, *, comparison: Optional[AuditResult] = No
     </header>
     <div class="intro">
       <h1>How many exceptions could remain?</h1>
-      <p>{intro}</p>
+      <p>{synthetic_label}{intro}</p>
     </div>
-    <section class="bounds{' compared' if compared else ''}" aria-label="Audit upper bounds">
-      {cards}
+    <section class="bounds{' compared' if compared else ''}" aria-label="Audit upper bounds">{cards}
     </section>
     <div class="details">
       <section class="module" aria-labelledby="coverage-heading">
@@ -381,7 +396,8 @@ def render_report(result: AuditResult, *, comparison: Optional[AuditResult] = No
       <h2 id="methods-heading">Assumptions</h2>
       <p>Each stratum is sampled independently and uniformly without replacement at a fixed sample size.
       The inspection detects every exception among sampled units. The bound applies to this
-      fixed population and these sampling plans.</p>
+      fixed population and these sampling plans. Endpoint decisions compare the exact probabilities
+      with the risk threshold alpha ({alpha}).</p>
     </section>
   </main>
 </body>

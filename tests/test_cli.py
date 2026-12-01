@@ -1,15 +1,17 @@
 import json
+from pathlib import Path
 
 import pytest
 
 from lotbound.cli import main
+from lotbound.exchange import read_certificate
 
 
 HEADER = "stratum,population,sample,exceptions\n"
 
 
-def plan_file(tmp_path, rows, header=HEADER):
-    path = tmp_path / "plan.csv"
+def plan_file(tmp_path, rows, header=HEADER, *, filename="plan.csv"):
+    path = tmp_path / filename
     path.write_text(header + rows, encoding="utf-8")
     return path
 
@@ -18,10 +20,18 @@ def test_demo_creates_two_checkable_certificates_and_offline_report(tmp_path, ca
     assert main(["demo", "--output", str(tmp_path)]) == 0
     stdout = capsys.readouterr().out
     assert "10,000" in stdout and "200" in stdout
-    assert (tmp_path / "report.html").read_text(encoding="utf-8").startswith("<!doctype html>")
-    for layout in ("uneven", "balanced"):
-        assert main(["verify", str(tmp_path / f"{layout}.json")]) == 0
-        assert "Verified" in capsys.readouterr().out
+    shipped_report = Path(__file__).parent.parent / "assets" / "warehouse-report.html"
+    assert (tmp_path / "report.html").read_bytes() == shipped_report.read_bytes()
+    for layout, upper, excluded in (("uneven", 776, 777), ("balanced", 147, 148)):
+        path = tmp_path / f"{layout}.json"
+        assert main(["verify", str(path), "--alpha", "0.05"]) == 0
+        assert f"Verified certificate: upper bound {upper}." in capsys.readouterr().out
+        result = read_certificate(path)
+        assert result.upper.total == upper
+        assert result.first_excluded.total == excluded
+        if layout == "uneven":
+            allocation = dict(zip((item.name for item in result.strata), result.upper.defects))
+            assert allocation["Returns"] == 776
 
 
 def test_audit_binds_certificate_to_the_csv_when_requested(tmp_path, capsys):
@@ -73,7 +83,10 @@ def test_bad_risk_returns_usage_error(tmp_path, capsys, risk):
 def test_risk_at_exact_equality_excludes_the_null(tmp_path, capsys):
     plan = plan_file(tmp_path, "One,5,1,0\n")
     assert main(["audit", str(plan), "--alpha", ".2"]) == 0
-    assert "Upper bound: 3" in capsys.readouterr().out
+    stdout = capsys.readouterr().out
+    assert "Upper bound: 3" in stdout
+    assert "worst-case miss probability 40%, above alpha" in stdout
+    assert "worst-case miss probability 20%, equals alpha" in stdout
 
 
 def test_forged_certificate_is_rejected(tmp_path, capsys):
@@ -106,3 +119,54 @@ def test_audit_does_not_overwrite_its_input(tmp_path, capsys):
     assert exc.value.code == 2
     assert "distinct" in capsys.readouterr().err
     assert plan.read_bytes() == original
+
+
+def test_minimum_cli_risk_prints_exact_sub_100_confidence(tmp_path, capsys):
+    plan = plan_file(tmp_path, "Front,5,4,0\nBack,5,1,0\n")
+    assert main(["audit", str(plan), "--alpha", "0.000000000001"]) == 0
+    assert "99.9999999999% confidence" in capsys.readouterr().out
+
+
+def test_verify_checks_expected_risk_alongside_plan(tmp_path, capsys):
+    plan = plan_file(tmp_path, "Front,5,4,0\nBack,5,1,0\n")
+    certificate = tmp_path / "audit.json"
+    assert main(["audit", str(plan), "--certificate", str(certificate)]) == 0
+    capsys.readouterr()
+    args = ["verify", str(certificate), "--plan", str(plan), "--alpha"]
+    assert main(args + [".050"]) == 0
+    assert "Risk threshold (alpha): 5%" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as exc:
+        main(args + [".5"])
+    assert exc.value.code == 2
+    assert "expected alpha" in capsys.readouterr().err
+
+
+def test_compare_shows_budgets_and_matches_reordered_strata(tmp_path, capsys):
+    plan = plan_file(tmp_path, "Front,5,4,0\nBack,5,1,0\n")
+    other = plan_file(tmp_path, "Back,5,4,0\nFront,5,3,0\n", filename="other.csv")
+    report = tmp_path / "comparison.html"
+    assert main(["compare", str(plan), str(other), "--report", str(report)]) == 0
+    stdout = capsys.readouterr().out
+    assert "Inspected: 5" in stdout and "Inspected: 7" in stdout
+    html = report.read_text(encoding="utf-8")
+    assert "Front" in html and "Comparison sample allocation" in html
+    assert "Synthetic warehouse data" not in html
+
+
+def test_compare_rejects_different_populations_before_writing(tmp_path, capsys):
+    plan = plan_file(tmp_path, "Front,5,4,0\nBack,5,1,0\n")
+    other = plan_file(tmp_path, "Front,6,4,0\nBack,4,3,0\n", filename="other.csv")
+    report = tmp_path / "comparison.html"
+    with pytest.raises(SystemExit) as exc:
+        main(["compare", str(plan), str(other), "--report", str(report)])
+    assert exc.value.code == 2
+    assert "same strata, populations" in capsys.readouterr().err
+    assert not report.exists()
+
+
+def test_cli_labels_equal_rounded_probabilities_by_their_exact_risk(tmp_path, capsys):
+    plan = plan_file(tmp_path, "One,1000000,2,0\n")
+    assert main(["audit", str(plan), "--alpha", "0.000000301"]) == 0
+    stdout = capsys.readouterr().out
+    assert "worst-case miss probability about 0.00003%, above alpha" in stdout
+    assert "worst-case miss probability about 0.00003%, below alpha" in stdout
