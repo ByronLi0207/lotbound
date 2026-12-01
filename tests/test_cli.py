@@ -1,11 +1,11 @@
 import json
 from fractions import Fraction
+from math import comb
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-from lotbound import Stratum, audit, cli
+from lotbound import Stratum, audit, cli, core
 from lotbound.cli import main
 from lotbound.exchange import certificate_text, read_certificate
 
@@ -23,10 +23,11 @@ def test_demo_creates_two_checkable_certificates_and_offline_report(tmp_path, ca
     assert main(["demo", "--output", str(tmp_path)]) == 0
     stdout = capsys.readouterr().out
     assert "10,000" in stdout and "200" in stdout
-    shipped_report = Path(__file__).parent.parent / "assets" / "warehouse-report.html"
-    assert (tmp_path / "report.html").read_bytes() == shipped_report.read_bytes()
+    assets = Path(__file__).parent.parent / "assets"
+    assert (tmp_path / "report.html").read_bytes() == (assets / "warehouse-report.html").read_bytes()
     for layout, upper, excluded in (("uneven", 776, 777), ("balanced", 147, 148)):
         path = tmp_path / f"{layout}.json"
+        assert path.read_bytes() == (assets / f"warehouse-{layout}.json").read_bytes()
         assert main(["verify", str(path), "--alpha", "0.05"]) == 0
         assert f"Verified certificate: upper bound {upper}." in capsys.readouterr().out
         result = read_certificate(path)
@@ -453,7 +454,7 @@ def test_assess_handles_full_lot_tolerance_without_calling_the_solver(tmp_path, 
     def fail_if_called(*args, **kwargs):
         raise AssertionError("The full-lot tolerance has no unacceptable total")
 
-    monkeypatch.setattr(cli, "worst_case", fail_if_called, raising=False)
+    monkeypatch.setattr(core, "_allocation", fail_if_called)
     args = ["assess", str(design), "--tolerance-count", "5"]
     assert main(args) == 0
     assert "No unacceptable total" in capsys.readouterr().out
@@ -471,11 +472,9 @@ def test_assess_equality_at_the_risk_threshold_supports_tolerance(tmp_path, caps
     assert "If the inspection finds zero exceptions: supports tolerance." in stdout
 
 
-def test_assess_keeps_default_output_compact_for_large_fractions(tmp_path, capsys, monkeypatch):
-    design = plan_file(tmp_path, "One,10,5\n", "stratum,population,sample\n")
-    risk = Fraction(1, 2**192000)
-    monkeypatch.setattr(cli, "worst_case", lambda design, count: SimpleNamespace(probability=risk))
-    args = ["assess", str(design), "--tolerance-count", "4"]
+def test_assess_keeps_default_output_compact_for_large_fractions(tmp_path, capsys):
+    design = plan_file(tmp_path, "One,10000,5000\n", "stratum,population,sample\n")
+    args = ["assess", str(design), "--tolerance-count", "1999"]
 
     assert main(args) == 0
     stdout = capsys.readouterr().out
@@ -485,7 +484,7 @@ def test_assess_keeps_default_output_compact_for_large_fractions(tmp_path, capsy
     assert main([*args, "--json"]) == 0
     exact = json.loads(capsys.readouterr().out)["maximum_miss_probability"]
     numerator, denominator = (int(component, 16) for component in exact.split("/"))
-    assert Fraction(numerator, denominator) == risk
+    assert Fraction(numerator, denominator) == Fraction(comb(8000, 5000), comb(10000, 5000))
 
 
 def test_assess_compares_designs_with_distinct_budgets_and_reordered_rows(tmp_path, capsys):
@@ -520,6 +519,15 @@ def test_assess_compares_designs_with_distinct_budgets_and_reordered_rows(tmp_pa
     }
 
 
+def test_warehouse_design_examples_match_the_shipped_inspection_plans():
+    root = Path(__file__).parent.parent
+    for layout in ("uneven", "balanced"):
+        name = f"warehouse-{layout}.csv"
+        design = cli.read_design_file(root / "examples" / name)
+        plan = cli.read_plan_file(root / "src" / "lotbound" / "data" / name)
+        assert design == plan
+
+
 def test_assess_checks_both_populations_before_solving(tmp_path, capsys, monkeypatch):
     header = "stratum,population,sample\n"
     primary = plan_file(tmp_path, "One,5,2\n", header)
@@ -528,7 +536,7 @@ def test_assess_checks_both_populations_before_solving(tmp_path, capsys, monkeyp
     def fail_if_called(*args, **kwargs):
         raise AssertionError("Compared unmatched populations")
 
-    monkeypatch.setattr(cli, "worst_case", fail_if_called)
+    monkeypatch.setattr(cli, "assess", fail_if_called)
     with pytest.raises(SystemExit) as exc:
         main(["assess", str(primary), str(comparison), "--tolerance-count", "3"])
     assert exc.value.code == 2

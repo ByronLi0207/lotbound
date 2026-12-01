@@ -12,7 +12,7 @@ The demo prints upper bounds of **776** and **147** and writes `build/report.htm
 
 ![LotBound compares upper bounds of 776 and 147 exceptions after two 200-item inspections, with Returns coverage of 0.2% and 2% and opposite decisions at a 2% tolerance.](assets/warehouse-report.png)
 
-[Download the standalone HTML demo](assets/warehouse-report.html?raw=1) and open it in a browser.
+Open the [standalone HTML demo](assets/warehouse-report.html?raw=1) in a browser or inspect the exact witnesses in the [uneven certificate](assets/warehouse-uneven.json?raw=1) and [proportional certificate](assets/warehouse-balanced.json?raw=1).
 
 Both plans inspect **200 of 10,000** units in a synthetic warehouse. After zero findings in each plan, the upper bounds at 95% nominal confidence are **776** exceptions for the uneven plan and **147** for the proportional plan. Under the uneven plan, placing all 776 exceptions in Returns has about a **5.000200%** chance of producing zero findings. With 777 exceptions, even the most favorable placement misses them all less than 5% of the time.
 
@@ -25,62 +25,72 @@ For a preset tolerance of **2%** (200 exceptions), zero findings under the propo
 
 If your samples have fixed quotas by batch, site, or warehouse zone, the chance of missing every exception depends on where the exceptions are. LotBound maximizes that chance over all allowed placements, then returns the cutoff and an allocation that attains it. You can share the exact calculation as a JSON certificate or show the sampling coverage and allocation in an offline HTML report.
 
-## Installation and tests
+## Quickstart
 
-In PowerShell, run the same source demo with these commands.
+Run this sequence from a fresh Git checkout with Python 3.9 or newer and [uv](https://docs.astral.sh/uv/). The example sets a tolerance of four exceptions and a risk threshold of 5% before inspection, then uses the supplied zero-finding observations. For a repeat run, choose an unused output directory and use it in the verification paths. [Design CSV](examples/design.csv), [zero-finding CSV](examples/plan.csv).
 
-```powershell
-$env:PYTHONPATH = 'src'
-python -m lotbound demo
+```sh
+uv sync --locked --no-dev
+uv run --locked --no-dev lotbound assess examples/design.csv --alpha 0.05 --tolerance-count 4
+uv run --locked --no-dev lotbound audit examples/plan.csv --alpha 0.05 --tolerance-count 4 \
+  --output-dir build/inspection
+uv run --locked --no-dev lotbound verify build/inspection/certificate.json \
+  --decision build/inspection/decision.json --plan examples/plan.csv --alpha 0.05 \
+  --tolerance-count 4 --json
 ```
 
-Open `build/report.html` in a browser. The same command writes `build/uneven.json` and `build/balanced.json`. The demo requires no runtime packages, network access, or credentials. The bundled CSVs are synthetic, created for this project, and distributed under its MIT license.
+Every command above exits with status 0. The design's maximum chance of missing all **5** exceptions is **4% (1/25)**. After zero findings, the audit retains **4**, excludes **5**, and publishes `certificate.json`, `report.html`, and `decision.json` together. Verify against the plan, alpha, and tolerance from the original inspection record. The decision file's digest checks that its certificate bytes match. The original record establishes when the tolerance was set. This verification returns `"certificate_valid": true` and `"tolerance_met": true`.
 
-To install the command into the project's virtual environment with [uv](https://docs.astral.sh/uv/), run `uv sync --locked --no-dev`, then use `uv run --locked --no-dev lotbound` as shown below. An installed wheel also provides the `lotbound` command and both demo plans.
+To evaluate the same certificate against a different threshold, supply that count directly in a separate invocation.
 
-From a Git checkout, install the locked development dependencies and run the test suite.
+```sh
+uv run --locked --no-dev lotbound verify build/inspection/certificate.json \
+  --plan examples/plan.csv --alpha 0.05 --tolerance-count 3 --json
+```
+
+This also exits with status 0 and returns `"tolerance_met": false`. Verification errors, including an expected value that conflicts with a supplied decision record, exit with status 2. [Certificate and decision record](docs/certificate.md).
+
+Verify the exact witnesses in the two linked warehouse certificates after installation.
+
+```sh
+for design in uneven balanced; do
+  uv run --locked --no-dev lotbound verify "assets/warehouse-$design.json" \
+    --plan "src/lotbound/data/warehouse-$design.csv" --alpha 0.05 --tolerance-count 200 --json
+done
+```
+
+### Compare designs before inspection
+
+Run `assess` on the two warehouse designs to compare their sample budgets and risk at the same tolerance and alpha.
+
+```sh
+uv run --locked --no-dev lotbound assess examples/warehouse-uneven.csv \
+  examples/warehouse-balanced.csv --alpha 0.05 --tolerance-count 200
+```
+
+The maximum chance of missing all 201 exceptions is about **63.82%** for the uneven design and **1.65%** for the proportional design. The design files must describe the same named strata and populations. Their sample counts and row order can differ. Add `--exact-risk` for full fractions in text output or `--json` for machine-readable exact results. If `T` equals the lot size, there is no unacceptable total to assess.
+
+When a design passes the risk check, its maximum miss chance at `T + 1` bounds the probability of a supporting decision for every unacceptable lot. The chance of zero findings at an acceptable total depends on the actual placement of exceptions. [Decision rule and example](docs/method.md#assess-a-preset-tolerance), [runnable Python comparison](docs/python-api.md#assess-a-plan-before-inspection).
+
+### Check an unsampled stratum
+
+In the small design, Front and Back each contain five units. With Back unsampled, all five exceptions could be there, making the chance of zero findings **100%** at the first unacceptable total. Adding one Back draw lowers the maximum miss chance to **4%**, so zero findings under the revised design would support tolerance 4 at 5% risk. Evaluate both plans before drawing either sample.
+
+```sh
+uv run --locked --no-dev lotbound assess examples/design-unsampled.csv examples/design.csv \
+  --alpha 0.05 --tolerance-count 4
+```
+
+## Installation and tests
+
+From a Git checkout, install the locked development dependencies and run the tests.
 
 ```sh
 uv sync --locked
 uv run --locked pytest -q
 ```
 
-The contributor guide includes the full Linux CI and release checks. [Contributing](CONTRIBUTING.md)
-
-### Install from a wheel
-
-Build the wheel from a checkout and install it in a separate environment. If you already have a wheel and its supplied `SHA256SUMS`, check the files with `shasum -a 256 -c SHA256SUMS` or `sha256sum -c SHA256SUMS` from the archive directory. Then create the environment and point the installation command to your wheel. The wheel has no runtime dependencies.
-
-```sh
-uv build --wheel --no-sources --out-dir build/wheel
-uv venv build/demo-venv
-uv pip install --python build/demo-venv/bin/python --no-index --no-deps \
-  build/wheel/lotbound-0.1.0-py3-none-any.whl
-build/demo-venv/bin/lotbound demo --output build/installed-demo
-```
-
-On Windows, the virtual environment executables are `build/demo-venv/Scripts/python.exe` and `build/demo-venv/Scripts/lotbound.exe`.
-The installed demo prints upper bounds of **776** and **147** and saves the report and certificates in `build/installed-demo`.
-
-## Assess, audit, and verify an example
-
-Run these commands from the repository root. The example sets a tolerance of four exceptions and a risk threshold of 5% before inspection, then uses the supplied zero-finding observations. Choose a fresh path for `--output-dir` each time. [Design CSV](examples/design.csv), [zero-finding CSV](examples/plan.csv).
-
-```sh
-uv run --locked --no-dev lotbound assess examples/design.csv --alpha 0.05 --tolerance-count 4
-uv run --locked --no-dev lotbound audit examples/plan.csv --alpha 0.05 --tolerance-count 4 \
-  --output-dir build/inspection
-uv run --locked --no-dev lotbound verify build/inspection/certificate.json \
-  --decision build/inspection/decision.json --plan examples/plan.csv --alpha 0.05 --json
-```
-
-The first unacceptable count is **5**, and its maximum chance of zero findings is **4% (1/25)**. Zero findings would therefore support the tolerance. After zero findings, the audit gives an upper bound of **4** and a first excluded count of **5**. It publishes `certificate.json`, `report.html`, and `decision.json` together. Verification with the record returns `"certificate_valid": true` and `"tolerance_met": true`. If the same bound is evaluated against a tolerance of 3, verification still exits with status 0 and reports `"tolerance_met": false`. [Certificate and decision record](docs/certificate.md).
-
-### Compare designs before inspection
-
-Pass a second design CSV as the next argument to `assess` to evaluate both sample budgets at the same tolerance and alpha. The files must describe the same named strata and populations. Their sample counts and row order can differ. Add `--exact-risk` for the full fractions in text output or `--json` for exact, machine-readable summaries. If `T` equals the lot size, there is no unacceptable total to assess.
-
-For the two warehouse allocations at a tolerance of 200, the maximum chance of missing all 201 exceptions is about **63.82%** for the uneven design and **1.65%** for the proportional design. Whenever a design passes the risk check, its maximum miss chance at `T + 1` bounds the probability that zero findings will support the tolerance for any unacceptable lot. The actual chance of zero findings at an acceptable total still depends on where the exceptions occur. [Decision rule and example](docs/method.md#assess-a-preset-tolerance), [runnable Python comparison](docs/python-api.md#assess-a-plan-before-inspection).
+LotBound and its synthetic demo have no runtime dependencies and run offline. For wheel installation, PowerShell commands, and the full CI checks, see [Contributing](CONTRIBUTING.md).
 
 ## Use your own inspection
 
@@ -108,13 +118,15 @@ Add `--json` to `audit`, `compare`, or `verify` for machine-readable summaries, 
 
 ```python
 from fractions import Fraction
-from lotbound import Stratum, audit, verify, worst_case
+from lotbound import Stratum, assess, audit, verify
 
 strata = [Stratum("Front", 5, 4), Stratum("Back", 5, 1)]
+design = assess(strata, tolerance_count=4, alpha="0.05")
+assert design.first_unacceptable.probability == Fraction(1, 25)
+assert design.zero_findings_support_tolerance
 result = audit(strata, alpha=Fraction(1, 20))
 assert result.upper.total == 4
 assert result.upper.defects == (0, 4)
-assert worst_case(strata, 5).probability == Fraction(1, 25)
 assert verify(result)
 ```
 
@@ -144,7 +156,7 @@ The tests enumerate small populations and samples to check exact maximum probabi
 
 ## Citation and license
 
-Cite **{{AUTHOR}}. LotBound (version 0.1.0) [Computer software].** See [CITATION.cff](CITATION.cff) and the [MIT License](LICENSE).
+Cite **{{AUTHOR}}. LotBound (version 0.2.0) [Computer software].** See [CITATION.cff](CITATION.cff) and the [MIT License](LICENSE).
 
 ## Development note
 

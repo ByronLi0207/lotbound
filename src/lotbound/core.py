@@ -43,6 +43,21 @@ class AuditResult:
     first_excluded: Optional[Witness]
 
 
+@dataclass(frozen=True)
+class AssessmentResult:
+    """The exact risk at the first total above a preset tolerance, if it exists."""
+
+    strata: tuple[Stratum, ...]
+    alpha: Fraction
+    tolerance_count: int
+    first_unacceptable: Optional[Witness]
+
+    @property
+    def zero_findings_support_tolerance(self) -> bool:
+        witness = self.first_unacceptable
+        return witness is None or witness.probability <= self.alpha
+
+
 _COMPARISON_ERROR = "Comparison requires the same strata, populations and confidence."
 
 
@@ -202,14 +217,32 @@ def _probability(strata: tuple[Stratum, ...], allocation: tuple[int, ...]) -> Fr
     return probability
 
 
+def _worst_case(strata: tuple[Stratum, ...], defects: int) -> Witness:
+    allocation = _allocation(strata, defects)
+    return Witness(allocation, _probability(strata, allocation))
+
+
 def worst_case(strata: Iterable[Stratum], defects: int) -> Witness:
     """Maximize the probability of zero findings at a fixed exception total."""
     strata = _validated_strata(strata)
     population = sum(stratum.population for stratum in strata)
     if type(defects) is not int or not 0 <= defects <= population:
         raise ValueError("defects must be an integer between zero and the total population")
-    allocation = _allocation(strata, defects)
-    return Witness(allocation, _probability(strata, allocation))
+    return _worst_case(strata, defects)
+
+
+def assess(
+    strata: Iterable[Stratum], tolerance_count: int, alpha: Union[Fraction, str] = DEFAULT_ALPHA
+) -> AssessmentResult:
+    """Assess whether this sampling design can establish a tolerance after zero findings."""
+    strata = _validated_strata(strata)
+    alpha = _validated_alpha(alpha)
+    population = sum(stratum.population for stratum in strata)
+    validate_tolerance(tolerance_count, population)
+    first_unacceptable = (
+        _worst_case(strata, tolerance_count + 1) if tolerance_count < population else None
+    )
+    return AssessmentResult(strata, alpha, tolerance_count, first_unacceptable)
 
 
 def audit(strata: Iterable[Stratum], alpha: Union[Fraction, str] = DEFAULT_ALPHA) -> AuditResult:
@@ -230,12 +263,9 @@ def audit(strata: Iterable[Stratum], alpha: Union[Fraction, str] = DEFAULT_ALPHA
         else:
             lo = middle
 
-    upper = _allocation(strata, lo)
-    upper_witness = Witness(upper, _probability(strata, upper))
-    if hi > population:
-        return AuditResult(strata, alpha, upper_witness, None)
-    excluded = _allocation(strata, hi)
-    return AuditResult(strata, alpha, upper_witness, Witness(excluded, _probability(strata, excluded)))
+    upper = _worst_case(strata, lo)
+    excluded = _worst_case(strata, hi) if hi <= population else None
+    return AuditResult(strata, alpha, upper, excluded)
 
 
 def _verify_witness(strata: tuple[Stratum, ...], witness: Witness) -> bool:

@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "alpha": {
+    "numerator_hex": "1",
+    "denominator_hex": "14"
+  },
+  "strata": [
+    {
+      "name": "Receiving",
+      "population": 4000,
+      "sample": 80
+    },
+    {
+      "name": "Reserve",
+      "population": 3000,
+      "sample": 60
+    },
+    {
+      "name": "Pick faces",
+      "population": 2000,
+      "sample": 40
+    },
+    {
+      "name": "Returns",
+      "population": 1000,
+      "sample": 20
+    }
+  ],
+  "upper": {
+    "defects": [
+      59,
+      44,
+      29,
+      15
+    ],
+    "probability": {
+      "numerator_hex": "2e87b866060159a66e742467949bcb9627219fdf09d21e2a271b0310642d387baa4ca1836740c2e2c0244d74224bafef93be736f88cfef92988f7a0755e2369912c2f2b208338a5d57803ca45a4aabfa11a5b19ebdfd4eb42c0bb9de2fdf3e0fb50bfe45a1e218a5d7de7a825",
+      "denominator_hex": "39ea2e45d4c6466e5bc74b170e2c8b8b6e0e41118a15bd72d9b0fc2d90571e4230ac366075fa43fb334062241a3160c7075330f58d85acda8c875141a3e78118beecd34c52c5050ad4a489c0784c33290815c1db8ab5a037acee20884617a93c9b24f52ac62373859260b61a20"
+    }
+  },
+  "first_excluded": {
+    "defects": [
+      59,
+      44,
+      30,
+      15
+    ],
+    "probability": {
+      "numerator_hex": "cffc496df61a2ef33145f5b02e31477e93a77bcb7ab6776d02f238f486e434c53771cad69eb7671f09140bfd08b4af74388cc78ad847613ce660246b74a1f79a72159f324e2402c5f84e6465c0a1ec928695d23ddbe6ed6da610dbd9739cfbed5226cb3d2d1597a7ac9e4f74b5",
+      "denominator_hex": "1083c731e9ac8a15782bd469930ab3cac262108e00603305c01377e8fe28d7a0dfe11b8181a45d62a19d5bfc4b781498c116b8f6055b1e4a5212962bb7bd03d00e718840c39a2e7016a2eb47e24dba96b34e34479a8dcaafe04fe746dbfcbf42483d89e932801bf116bd93ed7320"
+    }
+  }
+}

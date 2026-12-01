@@ -5,7 +5,44 @@ import unittest
 from dataclasses import replace
 from fractions import Fraction
 
+import pytest
+
+import lotbound
 from lotbound.core import AuditResult, Stratum, Witness, audit, verify, worst_case
+
+
+def test_assess_returns_an_exact_witness_and_supports_equality():
+    design = [Stratum("Front", 5, 4), Stratum("Back", 5, 1)]
+    result = lotbound.assess(iter(design), 4, "0.04")
+
+    assert isinstance(result, lotbound.AssessmentResult)
+    assert result.strata == tuple(design)
+    assert result.tolerance_count == 4
+    assert result.alpha == Fraction(1, 25)
+    assert result.first_unacceptable == Witness((1, 4), Fraction(1, 25))
+    assert result.zero_findings_support_tolerance is True
+
+
+def test_assess_detects_untested_coverage_and_handles_full_lot_tolerance():
+    design = [Stratum("Front", 5, 4), Stratum("Back", 5, 0)]
+    result = lotbound.assess(design, 4)
+    assert result.first_unacceptable == Witness((0, 5), Fraction(1))
+    assert result.zero_findings_support_tolerance is False
+
+    full_lot = lotbound.assess(design, 10)
+    assert full_lot.first_unacceptable is None
+    assert full_lot.zero_findings_support_tolerance is True
+
+
+@pytest.mark.parametrize("tolerance", [-1, 6, True])
+def test_assess_rejects_tolerances_outside_the_design(tolerance):
+    with pytest.raises(ValueError, match="between zero and the lot size"):
+        lotbound.assess([Stratum("Lot", 5, 1)], tolerance)
+
+
+def test_full_lot_tolerance_still_checks_alpha():
+    with pytest.raises(ValueError, match="strictly between zero and one"):
+        lotbound.assess([Stratum("Lot", 5, 1)], 5, "0")
 
 
 def brute_probability(strata, allocation):

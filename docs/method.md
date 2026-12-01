@@ -32,6 +32,8 @@ For a tolerance `T` below the lot size, the plan passes the risk check when `P*(
 
 For an acceptable lot, the chance of zero findings is still `P0(k)` at its actual allocation. In the [small example design](../examples/design.csv) with tolerance 4, putting all four exceptions in Back leaves a single conforming unit for the one Back draw. Zero findings then occur with probability `1/5`. Putting all four exceptions in Front leaves only one conforming unit for four Front draws, so zero findings have probability zero. The same plan passes the risk check at 5% because `P*(5) = 1/25`.
 
+In the [unsampled variant](../examples/design-unsampled.csv), Back receives no draws. At tolerance 4 the first unacceptable count is 5, and putting all five exceptions in Back yields `P*(5) = 1`. Zero findings under that design give insufficient evidence for the tolerance. The revised plan draws one from Back. Now the maximum at five exceptions places four in Back and one in Front, giving `P*(5) = (1/5) * (1/5) = 1/25`. [Compare the two designs before sampling](../README.md#check-an-unsampled-stratum).
+
 ## Reference checks
 
 The checked-in base R fixture contains 33 probabilities calculated by enumerating admissible allocations and evaluating each with `stats::dhyper`. Pytest compares against those stored values with relative tolerance `3e-13` and requires exact agreement for zero. It also independently enumerates small samples to check coverage. [R hypergeometric reference](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/Hypergeometric.html).
@@ -95,6 +97,16 @@ The measured fixture has **128 strata, 1,000,000 units, and 64-character names**
 | Read, parse, and verify certificate padded with JSON whitespace | 2,096,128 bytes | 2.274 ms | 4,192,970 bytes |
 
 Wall times use five untraced runs with ordinary filesystem caching. Memory uses a separate `tracemalloc` pass for each phase and counts traced Python allocations during that operation. Fixture generation and the audit calculation are outside these measurements.
+
+### Profile CLI assessment and large-fraction verification
+
+```sh
+PYTHONPATH=src python3 scripts/profile_io.py --large-exact
+```
+
+Both workloads use one stratum of 1,000,000 units with 500,000 planned draws. Each workload is timed three times without tracing. The assessment launches the real `lotbound assess` CLI with tolerance 99,999 and `alpha = 1/20`. The wall time includes interpreter startup, reading the design CSV, computing the exact maximum miss probability at 100,000 exceptions, and generating the default human-readable decision.
+
+The verification workload reads an unpadded certificate that retains 100,000 exceptions and first excludes 100,001. For this synthetic certificate, alpha is the exact miss probability at 100,001, so equality establishes the exclusion. The measured call parses the JSON and recomputes both exact witness probabilities. Fixture creation is outside the timings. A separate `tracemalloc` run records peak Python allocations during verification.
 
 ## License of examples
 

@@ -2,6 +2,8 @@
 
 import argparse
 import csv
+import subprocess
+import sys
 import tracemalloc
 from fractions import Fraction
 from pathlib import Path
@@ -9,7 +11,7 @@ from platform import machine, python_implementation, python_version, system
 from tempfile import TemporaryDirectory
 
 from benchmark import cpu_identifier, git_checkout, measure, os_release, print_timings
-from lotbound import Stratum, audit
+from lotbound import AuditResult, Stratum, audit, worst_case
 from lotbound.cli import _write_outputs
 from lotbound.exchange import (
     _CERTIFICATE_BYTES,
@@ -25,6 +27,8 @@ TOTAL_UNITS = 1_000_000
 STRATA_COUNT = 128
 NAME_LENGTH = 64
 TIMING_RUNS = 5
+LARGE_EXACT_RUNS = 3
+LARGE_TOTAL = 100_000
 
 
 def write_plan(path):
@@ -38,9 +42,9 @@ def write_plan(path):
             writer.writerow((name, units, units // 2, 0))
 
 
-def profile_phase(label, operation):
+def profile_phase(label, operation, *, runs=TIMING_RUNS):
     print(f"\n{label}", flush=True)
-    result, durations = measure(operation, TIMING_RUNS)
+    result, durations = measure(operation, runs)
     print_timings(durations)
     tracemalloc.start()
     try:
@@ -102,6 +106,55 @@ def profile_files(directory):
     )
 
 
+def profile_large_exact(directory):
+    stratum = Stratum("Whole lot", TOTAL_UNITS, TOTAL_UNITS // 2)
+    design = directory / "large-design.csv"
+    design.write_bytes(
+        f"stratum,population,sample\n{stratum.name},{stratum.population},{stratum.sample}\n".encode("ascii")
+    )
+    tolerance = LARGE_TOTAL - 1
+    command = [sys.executable, "-m", "lotbound", "assess", str(design),
+               "--alpha", "0.05", "--tolerance-count", str(tolerance)]
+    print(f"Design one stratum, {stratum.population:,} units, and {stratum.sample:,} planned draws.")
+    print(f"Assessment tolerance {tolerance:,}. First unacceptable count {LARGE_TOTAL:,}. Alpha = 1/20.")
+    print(f"Timing uses {LARGE_EXACT_RUNS} untraced runs for each workload.")
+    print("\nCLI assess, including process startup, CSV validation and human-readable output", flush=True)
+    output, durations = measure(
+        lambda: subprocess.check_output(command, stderr=subprocess.PIPE, text=True),
+        LARGE_EXACT_RUNS,
+    )
+    if (f"First unacceptable count: {LARGE_TOTAL:,}." not in output
+            or "If the inspection finds zero exceptions: supports tolerance." not in output):
+        raise SystemExit("The measured CLI assessment did not produce the expected result.")
+    print_timings(durations)
+    print("  Verified the first unacceptable count and the supported decision.")
+
+    strata = (stratum,)
+    upper = worst_case(strata, LARGE_TOTAL)
+    excluded = worst_case(strata, LARGE_TOTAL + 1)
+    result = AuditResult(strata, excluded.probability, upper, excluded)
+    certificate = directory / "large-exact.json"
+    _write_outputs([(certificate, certificate_text(result))])
+    print(f"\nUnpadded certificate size {certificate.stat().st_size:,} bytes.")
+    print(f"Retained total {upper.total:,}. First excluded total {excluded.total:,}.")
+    print("Certificate alpha equals the exact first-excluded miss probability.")
+    for witness in (upper, excluded):
+        risk = witness.probability
+        print(
+            f"  At {witness.total:,}, numerator {risk.numerator.bit_length():,} bits "
+            f"and denominator {risk.denominator.bit_length():,} bits."
+        )
+    print("The verifier measures file read, JSON parsing and both exact probability checks.")
+    print("Fixture creation is outside the timings. The memory pass tracks Python allocations.")
+    verified = profile_phase(
+        "Read, parse and verify the unpadded large-fraction certificate",
+        lambda: read_certificate(certificate),
+        runs=LARGE_EXACT_RUNS,
+    )
+    if verified != result:
+        raise SystemExit("The verified large-fraction certificate differs from the computed fixture.")
+
+
 def write_comparison_report(path):
     alpha = Fraction(1, 10**12)
     name = "S" * NAME_LENGTH
@@ -118,8 +171,11 @@ def write_comparison_report(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--comparison-report", type=Path,
-                        help="write the synthetic narrow-browser fixture instead of profiling")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--comparison-report", type=Path,
+                      help="write the synthetic narrow-browser fixture instead of profiling")
+    mode.add_argument("--large-exact", action="store_true",
+                      help="profile CLI assessment and large-fraction certificate verification")
     args = parser.parse_args()
     if args.comparison_report is not None:
         write_comparison_report(args.comparison_report)
@@ -133,11 +189,14 @@ def main():
     print(f"Git revision {revision}")
     print(f"Git checkout {status}")
     with TemporaryDirectory(prefix="lotbound-profile-") as directory:
-        profile_files(Path(directory))
+        if args.large_exact:
+            profile_large_exact(Path(directory))
+        else:
+            profile_files(Path(directory))
 
 
 if __name__ == "__main__":
     try:
         main()
-    except OSError:
-        raise SystemExit("The profiling input or output file operation failed.") from None
+    except (OSError, subprocess.CalledProcessError):
+        raise SystemExit("The profiling input, output or CLI operation failed.") from None

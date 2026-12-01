@@ -13,7 +13,8 @@ from tempfile import TemporaryDirectory
 from typing import Optional, Sequence
 
 from .core import (
-    DEFAULT_ALPHA, AuditResult, Stratum, audit, validate_comparison_plans, validate_tolerance, worst_case,
+    DEFAULT_ALPHA, AssessmentResult, AuditResult, Stratum, assess, audit,
+    validate_comparison_plans, validate_tolerance,
 )
 from .display import nominal_percent, percent, risk_relation
 from .exchange import (
@@ -154,38 +155,36 @@ def _summary_json(result: AuditResult, tolerance: Optional[int]) -> dict:
     }
 
 
-def _assess_design(
-    design: Sequence[Stratum], alpha: Fraction, tolerance: int, *, json_output: bool, exact_risk: bool
-) -> Optional[dict]:
-    population = sum(item.population for item in design)
-    sample = sum(item.sample for item in design)
-    threshold = tolerance + 1 if tolerance < population else None
-    risk = worst_case(design, threshold).probability if threshold is not None else None
-    supported = risk is None or risk <= alpha
-    if json_output:
-        return {
-            "population": population,
-            "sample": sample,
-            "alpha": _exact_fraction(alpha),
-            "tolerance_count": tolerance,
-            "first_unacceptable": threshold,
-            "maximum_miss_probability": _exact_fraction(risk) if risk is not None else None,
-            "zero_findings_support_tolerance": supported,
-        }
+def _assessment_json(result: AssessmentResult) -> dict:
+    witness = result.first_unacceptable
+    return {
+        "population": sum(item.population for item in result.strata),
+        "sample": sum(item.sample for item in result.strata),
+        "alpha": _exact_fraction(result.alpha),
+        "tolerance_count": result.tolerance_count,
+        "first_unacceptable": witness.total if witness is not None else None,
+        "maximum_miss_probability": _exact_fraction(witness.probability) if witness is not None else None,
+        "zero_findings_support_tolerance": result.zero_findings_support_tolerance,
+    }
 
-    print(f"Population: {population:,} | Planned sample: {sample:,} | Tolerance: {tolerance:,}")
-    print(f"Risk threshold (alpha): {_risk_label(alpha)}.")
-    if risk is None:
+
+def _print_assessment(result: AssessmentResult, *, exact_risk: bool) -> None:
+    population = sum(item.population for item in result.strata)
+    sample = sum(item.sample for item in result.strata)
+    print(f"Population: {population:,} | Planned sample: {sample:,} | Tolerance: {result.tolerance_count:,}")
+    print(f"Risk threshold (alpha): {_risk_label(result.alpha)}.")
+    witness = result.first_unacceptable
+    if witness is None:
         print("No unacceptable total exists because the tolerance is the full lot size.")
     else:
-        print(f"First unacceptable count: {threshold:,}.")
+        risk = witness.probability
+        print(f"First unacceptable count: {witness.total:,}.")
         print(f"Maximum miss probability: {percent(risk, approximate_prefix='about ')} "
-              f"({risk_relation(risk, alpha)}).")
+              f"({risk_relation(risk, result.alpha)}).")
         if exact_risk:
             print(f"Exact maximum miss probability: {_exact_fraction(risk)}.")
-    outcome = "supports tolerance" if supported else "insufficient evidence"
+    outcome = "supports tolerance" if result.zero_findings_support_tolerance else "insufficient evidence"
     print(f"If the inspection finds zero exceptions: {outcome}.")
-    return None
 
 
 def _assess_file(args: argparse.Namespace) -> None:
@@ -193,24 +192,25 @@ def _assess_file(args: argparse.Namespace) -> None:
     comparison = read_design_file(args.comparison) if args.comparison else None
     if comparison is not None:
         validate_comparison_plans(primary, comparison)
-    validate_tolerance(args.tolerance_count, sum(item.population for item in primary))
-
-    options = {"json_output": args.json_output, "exact_risk": args.exact_risk}
-    if comparison is not None and not args.json_output:
-        print("Plan A")
-    first = _assess_design(primary, args.alpha, args.tolerance_count, **options)
+    first = assess(primary, args.tolerance_count, args.alpha)
     if comparison is None:
         if args.json_output:
-            print(json.dumps(first))
+            print(json.dumps(_assessment_json(first)))
+        else:
+            _print_assessment(first, exact_risk=args.exact_risk)
         return
-    if not args.json_output:
-        print("\nPlan B")
-    second = _assess_design(comparison, args.alpha, args.tolerance_count, **options)
-    if first is not None and second is not None:
+
+    second = assess(comparison, args.tolerance_count, args.alpha)
+    if args.json_output:
         print(json.dumps({
-            "primary": {"plan_id": "A", **first},
-            "comparison": {"plan_id": "B", **second},
+            "primary": {"plan_id": "A", **_assessment_json(first)},
+            "comparison": {"plan_id": "B", **_assessment_json(second)},
         }))
+    else:
+        print("Plan A")
+        _print_assessment(first, exact_risk=args.exact_risk)
+        print("\nPlan B")
+        _print_assessment(second, exact_risk=args.exact_risk)
 
 
 def _summary(result: AuditResult, tolerance: Optional[int] = None) -> None:

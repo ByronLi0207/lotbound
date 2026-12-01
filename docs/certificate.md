@@ -20,7 +20,7 @@ The certificate embeds the supplied stratum names and population and sample coun
 
 ## Decision record
 
-Set the tolerance in the inspection record before drawing the sample. Use `verify --tolerance-count T` with the recorded count, or transfer it alongside a version 1 certificate with the optional decision record. Keep the source inspection record as evidence of when the tolerance was set and how the sample and classifications were obtained.
+Set the tolerance in the inspection record before drawing the sample. An optional decision record transfers that count alongside a version 1 certificate. The digest checks the integrity of the certificate bytes. The original inspection record establishes when the tolerance was set and how the sample and classifications were obtained.
 
 The decision record is a UTF-8 JSON object up to 4 KiB with exactly three fields.
 
@@ -30,11 +30,29 @@ The decision record is a UTF-8 JSON object up to 4 KiB with exactly three fields
 | `tolerance_count` | Preset integer tolerance from zero through the lot size. |
 | `certificate_sha256` | SHA-256 digest of the original certificate bytes, encoded as 64 lowercase hexadecimal characters. |
 
-Pass `verify certificate.json --decision decision.json` to check the digest and evaluate the certified bound against the record's tolerance. If you also pass `--tolerance-count`, its value must agree with the record. Keep the two files byte-for-byte for verification with the record. Reformatting the certificate JSON changes its digest.
+Pin the agreed plan, alpha, and tolerance independently from the inspection record. For the [README quickstart](../README.md#quickstart), run:
+
+```sh
+lotbound verify build/inspection/certificate.json --decision build/inspection/decision.json \
+  --plan examples/plan.csv --alpha 0.05 --tolerance-count 4 --json
+```
+
+When both `--decision` and `--tolerance-count` are supplied, the counts must agree. Keep the certificate bytes unchanged for verification with the record. Reformatting the JSON changes its digest.
+
+Evaluate a separate threshold by passing its count directly.
+
+```sh
+lotbound verify build/inspection/certificate.json \
+  --plan examples/plan.csv --alpha 0.05 --tolerance-count 3 --json
+```
+
+For the example certificate, both invocations exit with status 0. The first reports `"tolerance_met": true` and the second reports `"tolerance_met": false`.
 
 ## Publish audit files
 
-`audit --output-dir PATH` writes `certificate.json` and `report.html` together in a new directory. If you supply `--tolerance-count`, the directory also includes `decision.json`. The final directory appears after all its files are written and a single rename succeeds. Choose an unused directory path for each inspection.
+`audit --output-dir PATH` writes `certificate.json` and `report.html` together in a new directory. If you supply `--tolerance-count`, the directory also includes `decision.json`. Once all files are written, a single no-replace rename publishes the directory. A destination created before that rename, including an empty directory created during staging, is preserved.
+
+The bundle uses `renameat2` with `RENAME_NOREPLACE` on Linux, `renamex_np` with `RENAME_EXCL` on macOS, and the native no-replace behavior of `os.rename` on Windows. If the platform, kernel, or destination filesystem lacks support for the required operation, bundle publication fails with status 2. Individual file outputs remain available.
 
 To choose individual filenames, use `--certificate` and `--report`. Add `--decision PATH` to write the decision record when supplying both `--certificate` and `--tolerance-count`. LotBound stages all the requested files before replacing the destinations individually. If a replacement fails, the CLI reports which outputs already succeeded.
 
