@@ -6,7 +6,7 @@ LotBound computes an exact finite-population upper bound after a stratified rand
 
 [Download the standalone HTML demo](assets/warehouse-report.html?raw=1) and open it in a browser.
 
-Both plans inspect **200 of 10,000** units in a synthetic warehouse. The uneven plan leaves **776** exceptions within the 95% upper bound. A proportional allocation of the same effort lowers the bound to **147**. Under the uneven plan, placing all 776 exceptions in Returns has about a **5.000200%** chance of producing zero findings. With 777 exceptions, even the most favorable placement misses them all less than 5% of the time.
+Both plans inspect **200 of 10,000** units in a synthetic warehouse. The 95% upper bound is **776** exceptions for the uneven plan and **147** for the proportional plan. Under the uneven plan, placing all 776 exceptions in Returns has about a **5.000200%** chance of producing zero findings. With 777 exceptions, even the most favorable placement misses them all less than 5% of the time.
 
 | Sampling allocation | Upper count | First excluded count | Worst-case miss chance at first excluded count (rounded) |
 | --- | ---: | ---: | ---: |
@@ -45,6 +45,21 @@ uv run --locked pytest -q
 
 The contributor guide includes the full Linux CI and release checks. [Contributing](CONTRIBUTING.md)
 
+### Install from a wheel
+
+Build the wheel from a checkout and install it in a separate environment. The wheel has no runtime dependencies.
+
+```sh
+uv build --wheel --no-sources --out-dir build/wheel
+uv venv build/demo-venv
+uv pip install --python build/demo-venv/bin/python --no-index --no-deps \
+  build/wheel/lotbound-0.1.0-py3-none-any.whl
+build/demo-venv/bin/lotbound demo --output build/installed-demo
+```
+
+On Windows, the virtual environment executables are `build/demo-venv/Scripts/python.exe` and `build/demo-venv/Scripts/lotbound.exe`.
+The installed demo prints upper bounds of **776** and **147** and saves the report and certificates in `build/installed-demo`.
+
 ## Use your own inspection
 
 Prepare a UTF-8 CSV up to 128 KiB with one row per stratum. Use the exact header and column order shown below. LotBound trims leading and trailing whitespace from stratum names before checking uniqueness. Enter zero in the `exceptions` column after a zero-finding inspection. Set `sample` to zero for an unsampled stratum and include it in the population.
@@ -63,7 +78,7 @@ uv run --no-dev lotbound audit plan.csv --alpha 0.05 \
 uv run --no-dev lotbound verify build/audit.json --plan plan.csv --alpha 0.05
 ```
 
-This example prints an upper count of **4** and a first excluded count of **5**. The certificate contains exact rational probabilities and placements at both the retained and excluded endpoints. The verifier checks the two placements by local exchange inequalities and recomputes their probabilities without rerunning the allocation search. Verification prints the recorded risk threshold. Use `--plan` and `--alpha` to require a match with the agreed design and risk threshold. [Certificate fields and verification](docs/certificate.md).
+This example prints an upper count of **4** and a first excluded count of **5**. The certificate contains exact rational probabilities and placements at both the retained and excluded endpoints. The verifier checks the two placements by local exchange inequalities and recomputes their probabilities without rerunning the allocation search. Verification prints the recorded threshold as a percentage and an exact fraction. Use `--plan` and `--alpha` to require a match with the agreed design and threshold. Specify output paths that refer to distinct files from one another and from the input plan. [Certificate fields and verification](docs/certificate.md).
 
 ### Compare two plans
 
@@ -109,7 +124,7 @@ The tests enumerate small populations and samples to check exact maximum probabi
 | Tool | What it covers | LotBound's scope |
 | --- | --- | --- |
 | [Apple sampleplan](https://github.com/apple-aiml-research/ml-sampleplan) | Sample sizes for data annotation, including hypergeometric single, double, and sequential acceptance sampling. | An upper bound and checkable placement for an already specified, stratified zero-finding design. |
-| [auditstratified](https://pypi.org/project/auditstratified/) | Design and evaluation for stratified monetary audits under the Dutch HARo framework. | The exact count of binary exceptions under independent finite-lot sampling. |
+| [auditstratified](https://pypi.org/project/auditstratified/) | Design and evaluation for stratified monetary audits under the Dutch HARo framework. | An exact upper bound on the total count of binary exceptions under independent finite-lot sampling. |
 | [stdlib hypergeometric](https://www.npmjs.com/package/@stdlib/stats-base-dists-hypergeometric) | Distribution functions, moments, and quantiles for the hypergeometric law. | Integer optimization across strata, limit inversion, and certificate verification. |
 
 ## Citation and license

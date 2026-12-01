@@ -97,7 +97,7 @@ class ReportTests(unittest.TestCase):
 
         self.assertIn("99.9999999999% confidence", html)
         self.assertRegex(
-            html, r'class="bound-edge">\s+<p class="edge-threshold">Risk threshold '
+            html, r'Maximum miss probability</strong>\s+<span class="edge-threshold">Risk threshold '
             r'<strong>0\.0000000001%</strong>',
         )
         self.assertIn("below alpha", html)
@@ -112,6 +112,18 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(html.count("\u22480.00003%</strong>"), 2)
         self.assertIn("above alpha", html)
         self.assertIn("equals alpha", html)
+
+    def test_explains_maximum_miss_probability_and_hypothetical_placement(self):
+        result = audit([Stratum("North", 10, 4)])
+
+        html = render_report(result)
+        report = ReportHTML(html)
+
+        self.assertIn('id="observed-risk-heading">Maximum miss probability</strong>', html)
+        self.assertIn(("aria-labelledby", "observed-risk-heading"), report.attributes)
+        self.assertIn("chance of finding zero exceptions", " ".join(html.split()))
+        self.assertIn('id="table-note">At bound shows a hypothetical placement', html)
+        self.assertIn(("aria-describedby", "table-note"), report.attributes)
 
     def test_only_synthetic_comparison_is_labeled_synthetic(self):
         primary = audit([Stratum("North", 10, 4)])

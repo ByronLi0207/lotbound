@@ -96,9 +96,14 @@ h1 { font-size: clamp(28px, 4.5vw, 49px); font-weight: 740; letter-spacing: -.05
   line-height: 1.4;
 }
 .bound-edge strong { color: var(--card-accent); font-weight: 700; }
-.edge-threshold { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.edge-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 14px;
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
 .edge-title { font-weight: 700; }
-.edge-caption { white-space: nowrap; }
 .edge-relation { color: var(--card-accent); font-weight: 650; }
 .details { grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr); margin-top: 15px; }
 .module { min-width: 0; padding: 17px 17px 15px; border: 1px solid var(--line); border-radius: 13px; background: var(--panel); }
@@ -194,7 +199,7 @@ def _endpoint_probability(probability: Fraction, alpha: Fraction) -> str:
     label = percent(probability, approximate_prefix="≈")
     relation = risk_relation(probability, alpha)
     return (
-        f'<p><strong>{escape(label)}</strong> <span class="edge-caption">chance of zero</span></p>'
+        f"<p><strong>{escape(label)}</strong></p>"
         f'<p class="edge-relation">{relation}</p>'
     )
 
@@ -227,8 +232,11 @@ def _card(result: AuditResult, title: str, variant: str, alpha_label: str) -> st
           <p class="metric-caption">Upper count of exceptions</p>
           <p class="sample-size">{sample:,} inspected / {population:,} units</p>
         </div>
-        <div class="bound-edge">
-          <p class="edge-threshold">Risk threshold <strong>{alpha_label}</strong></p>
+        <div class="bound-edge" role="group" aria-labelledby="{variant}-risk-heading">
+          <p class="edge-context">
+            <strong id="{variant}-risk-heading">Maximum miss probability</strong>
+            <span class="edge-threshold">Risk threshold <strong>{alpha_label}</strong></span>
+          </p>
           <div>
             <p class="edge-title">At bound</p>
             {_endpoint_probability(upper.probability, result.alpha)}
@@ -400,15 +408,15 @@ def render_report(
             </tfoot>
           </table>
         </div>
-        <p class="fine-print" id="table-note">At bound shows a placement that maximizes the chance of zero detections.</p>
+        <p class="fine-print" id="table-note">At bound shows a hypothetical placement of exceptions that yields the maximum miss probability.</p>
       </section>
     </div>
     <section class="methods" aria-labelledby="methods-heading">
       <h2 id="methods-heading">Assumptions</h2>
       <p>Each stratum is sampled independently and uniformly without replacement at a fixed sample size.
       The inspection detects every exception among sampled units. The bound applies to this
-      fixed population and these sampling plans. Endpoint decisions compare the exact probabilities
-      with the risk threshold.</p>
+      fixed population and these sampling plans. The miss probability is the chance of finding zero
+      exceptions. Endpoint decisions compare exact probabilities with the risk threshold.</p>
     </section>
   </main>
 </body>

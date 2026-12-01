@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Reject filesystem aliases between input plans and outputs, along with collisions between staged output names.
+- Report physical CSV line numbers for invalid strata and both source lines for duplicate names.
+- Verify expected risk thresholds as exact rational numbers and print the stored fraction.
+- Test exact tiny-design cutoffs and endpoint probabilities against exhaustive enumeration.
+- Label maximum miss probabilities and hypothetical placements in the demo, and document isolated wheel installation.
+- Record CPU, revision, individual wall times, and three fixed-total benchmark repetitions.
+
 - Stage all CLI output files before replacement and report completed destinations on a partial write failure.
 - Validate comparisons in the core and render HTML only when requested. Label the two warehouse demo plans and their shared risk threshold in the report.
 - Write numeric and named source archive ownership explicitly and verify it during scans. Recognize Windows home paths with either slash style.
