@@ -2,6 +2,8 @@ import unittest
 from fractions import Fraction
 from html import escape
 from html.parser import HTMLParser
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from lotbound.core import Stratum, audit
 from lotbound.report import render_report
@@ -167,8 +169,8 @@ class ReportTests(unittest.TestCase):
         )
 
         self.assertIn("30% exception tolerance", html)
-        self.assertIn("<dt>Uneven</dt><dd>Bound exceeds tolerance</dd>", html)
-        self.assertIn("<dt>Proportional</dt><dd>Bound is within tolerance</dd>", html)
+        self.assertIn("<dt>Uneven</dt><dd>Insufficient evidence</dd>", html)
+        self.assertIn("<dt>Proportional</dt><dd>Supports tolerance</dd>", html)
         self.assertIn("Simple random sample reference", html)
         self.assertIn("3 exceptions", html)
         self.assertIn("Whole lot,10,5,0", html)
@@ -176,6 +178,56 @@ class ReportTests(unittest.TestCase):
         plain = render_report(primary, comparison=comparison)
         self.assertNotIn("exception tolerance", plain)
         self.assertNotIn("Simple random sample reference", plain)
+
+    def test_cli_report_distinguishes_sparse_coverage_and_chart_scale(self):
+        from lotbound.cli import main
+
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            paths = [root / "one.csv", root / "two.csv"]
+            for sample, path in enumerate(paths, start=1):
+                path.write_text(
+                    f"stratum,population,sample,exceptions\nWhole lot,500000,{sample},0\n",
+                    encoding="utf-8",
+                )
+            report = root / "report.html"
+            self.assertEqual(main(["compare", *map(str, paths), "--report", str(report)]), 0)
+            html = report.read_text(encoding="utf-8")
+
+        self.assertIn('class="series-value">0.0002%</span>', html)
+        self.assertIn('class="series-value">0.0004%</span>', html)
+        self.assertIn("Shared scale 0 to 0.0004%.", html)
+
+    def test_near_tolerance_bound_preserves_four_percent_decimals(self):
+        from lotbound.cli import main
+
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            plan = root / "plan.csv"
+            plan.write_text(
+                "stratum,population,sample,exceptions\nWhole lot,1000000,148,0\n",
+                encoding="utf-8",
+            )
+            report = root / "report.html"
+            self.assertEqual(
+                main(["audit", str(plan), "--report", str(report), "--tolerance-count", "20000"]),
+                0,
+            )
+            html = report.read_text(encoding="utf-8")
+
+        self.assertIn(">20,036</strong>", html)
+        self.assertIn(">2.0036% of population</span>", html)
+        self.assertIn("2% exception tolerance", html)
+        self.assertIn("Insufficient evidence", html)
+
+    def test_reports_an_approximation_only_when_a_displayed_rate_is_rounded(self):
+        result = audit([Stratum("Whole lot", 6, 1)])
+
+        html = render_report(result)
+
+        self.assertIn('class="series-value">\u224816.6667%</span>', html)
+        self.assertIn("Shared scale 0 to \u224816.6667%.", html)
+        self.assertIn(">\u224883.3333% of population</span>", html)
 
     def test_incompatible_comparisons_share_the_same_validation(self):
         from lotbound.core import validate_comparison

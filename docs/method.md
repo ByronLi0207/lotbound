@@ -1,6 +1,6 @@
 # Exact upper bounds after zero findings
 
-Let stratum `i` contain `N_i` units, with a fixed sample of `n_i` drawn without replacement and an unknown number `k_i` of exceptions. The strata form a complete partition of the lot, and samples are independent across strata.
+Let stratum `i` contain `N_i` units, with a fixed sample of `n_i` drawn uniformly at random without replacement and an unknown number `k_i` of exceptions. The strata form a complete partition of the lot, and samples are independent across strata.
 
 For a given allocation `k`, the chance of missing all exceptions is
 
@@ -30,7 +30,7 @@ The verifier checks `sum(k)`, feasibility, and the exact probability of each end
 
 The checked-in base R fixture contains 33 probabilities calculated by enumerating admissible allocations and evaluating each with `stats::dhyper`. Pytest compares against those stored values with relative tolerance `3e-13` and requires exact agreement for zero. It also independently enumerates small samples to check coverage. [R hypergeometric reference](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/Hypergeometric.html).
 
-From the repository root, run the separate regeneration check. It uses pinned R 4.5.2 in CI and compares the new values, columns, and ordered keys with the committed fixture.
+From the repository root, run the separate regeneration check with R 4.5.2. The script requires this exact version locally and in CI and compares the new values, columns, and ordered keys with the committed fixture.
 
 ```sh
 Rscript --vanilla scripts/verify_r_reference.R
@@ -54,18 +54,18 @@ The broader stratified inference framework maximizes exact probabilities over al
 Run this standard-library benchmark from the repository root.
 
 ```sh
-PYTHONPATH=src python3 scripts/benchmark.py
+PYTHONPATH=src python3 scripts/benchmark.py --context native
 ```
 
-The script prints its CPU identifier, Git revision when available, each wall time, and the median. The two audits each run five times at `alpha = 0.05`. The fixed-total query runs three times. Every case has one million population units.
+For a guest run, use `--context virtual-machine` with `--host-os`, `--host-cpu`, and `--virtualization` to record the actual host and virtualization layer. The script records OS release, execution context, CPU, checkout status, Git revision when available, each wall time, and the median. The two audits each run five times at `alpha = 0.05`. The fixed-total query runs three times. Each case has one million population units.
 
-Both runs used CPython 3.12.13 and a clean checkout of `58fc8ccb5a34c974f2750e09323d212d2ac201d0`, which identifies the solver and the benchmark script together. The Apple M4 Pro hosted both environments. The Ubuntu ARM64 guest reports CPU implementer `0x61` and part `0x000`. The archived stdout records every measurement and the full revision. [Ubuntu output](benchmarks/ubuntu-arm64-python-3.12.13.txt), [macOS output](benchmarks/macos-arm64-python-3.12.13.txt).
+All three runs used clean checkouts of `17be748a3565062d6e061b4c4ebc5742695f7ab4`. The macOS 27.2.1 host has an Apple M4 Pro and 14 logical CPUs. The Ubuntu 24.04.5 ARM64 guest runs under Apple Virtualization through Lima with one logical CPU. The two CPython 3.12.13 runs use a common interpreter version, and the native macOS run on CPython 3.9.6 measures the minimum supported Python series. [Ubuntu 3.12 output](benchmarks/ubuntu-arm64-python-3.12.13.txt), [macOS 3.12 output](benchmarks/macos-arm64-python-3.12.13.txt), [macOS 3.9 output](benchmarks/macos-arm64-python-3.9.6.txt).
 
-| Operation | Design | Ubuntu 24.04 ARM64 | macOS ARM64 |
-| --- | --- | ---: | ---: |
-| Audit, sparse | 4 strata, 250 sampled in total | 0.950 ms | 0.836 ms |
-| Audit, dense | 125 strata, 500,000 sampled in total | 12.749 ms | 12.774 ms |
-| Fixed-total query | 1 stratum, 500,000 sampled, 100,000 exceptions | 0.846 s | 0.660 s |
+| Operation | Design | Ubuntu ARM64, Python 3.12.13 | macOS ARM64, Python 3.12.13 | macOS ARM64, Python 3.9.6 |
+| --- | --- | ---: | ---: | ---: |
+| Audit, sparse | 4 strata, 250 sampled in total | 0.842 ms | 0.849 ms | 1.340 ms |
+| Audit, dense | 125 strata, 500,000 sampled in total | 12.689 ms | 12.792 ms | 20.145 ms |
+| Fixed-total query | 1 stratum, 500,000 sampled, 100,000 exceptions | 0.647 s | 0.642 s | 8.435 s |
 
 The fixed-total query returns an exact probability with a 137,849-bit numerator and a 245,880-bit denominator. The audit can skip many large combinations with the risk-threshold bound described above. Query time depends on the allocation, the size of the exact integers, and the Python build.
 

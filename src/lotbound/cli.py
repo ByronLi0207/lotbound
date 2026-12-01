@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Optional, Sequence
 
-from .core import DEFAULT_ALPHA, AuditResult, Stratum, audit, validate_comparison_plans
+from .core import DEFAULT_ALPHA, AuditResult, Stratum, audit, validate_comparison_plans, validate_tolerance
 from .display import nominal_percent, percent, risk_relation
 from .exchange import certificate_text, read_certificate, read_plan, read_plan_file
 from .report import render_report
@@ -21,6 +21,12 @@ def _decimal_alpha(value: str) -> Fraction:
     if re.fullmatch(r"0?\.[0-9]{1,12}", value) is None or Fraction(value) == 0:
         raise argparse.ArgumentTypeError("Use a decimal between 0 and 1 with up to 12 places.")
     return Fraction(value)
+
+
+def _tolerance_count(value: str) -> int:
+    if re.fullmatch(r"[0-9]{1,7}", value) is None:
+        raise argparse.ArgumentTypeError("Use a nonnegative integer count of up to seven digits.")
+    return int(value)
 
 
 def _verification_alpha(value: str) -> Fraction:
@@ -109,7 +115,7 @@ def _write_outputs(
             written.append(path)
 
 
-def _summary(result: AuditResult) -> None:
+def _summary(result: AuditResult, tolerance: Optional[int] = None) -> None:
     population = sum(item.population for item in result.strata)
     sample = sum(item.sample for item in result.strata)
     confidence = nominal_percent(1 - result.alpha)
@@ -130,35 +136,47 @@ def _summary(result: AuditResult) -> None:
               f"{risk_relation(excluded.probability, result.alpha)})")
     print(f"Across repeated samples under the design, coverage is at least {confidence} "
           "when any finding gives the full-lot bound.")
+    if tolerance is not None:
+        within_limit = upper.total <= tolerance
+        relation = "<=" if within_limit else ">"
+        decision = "supported" if within_limit else "insufficient evidence"
+        print(f"Tolerance decision: {decision} (upper bound {upper.total:,} {relation} {tolerance:,}).")
 
 
 def _audit_file(args: argparse.Namespace) -> None:
-    result = audit(read_plan_file(args.plan), args.alpha)
+    plan = read_plan_file(args.plan)
+    tolerance = args.tolerance_count
+    if tolerance is not None:
+        validate_tolerance(tolerance, sum(item.population for item in plan))
+    result = audit(plan, args.alpha)
     outputs = []
     if args.certificate:
         outputs.append((args.certificate, certificate_text(result)))
     if args.report:
-        outputs.append((args.report, render_report(result)))
+        outputs.append((args.report, render_report(result, tolerance=tolerance)))
     _write_outputs(outputs, protected=(args.plan,))
-    _summary(result)
+    _summary(result, tolerance)
 
 
 def _compare_files(args: argparse.Namespace) -> None:
     primary_plan = read_plan_file(args.primary)
     comparison_plan = read_plan_file(args.comparison)
     validate_comparison_plans(primary_plan, comparison_plan)
+    tolerance = args.tolerance_count
+    if tolerance is not None:
+        validate_tolerance(tolerance, sum(item.population for item in primary_plan))
     primary = audit(primary_plan, args.alpha)
     comparison = audit(comparison_plan, args.alpha)
     if args.report:
         _write_outputs(
-            [(args.report, render_report(primary, comparison=comparison))],
+            [(args.report, render_report(primary, comparison=comparison, tolerance=tolerance))],
             protected=(args.primary, args.comparison),
         )
     print("Primary sample allocation")
-    _summary(primary)
+    _summary(primary, tolerance)
     print()
     print("Comparison sample allocation")
-    _summary(comparison)
+    _summary(comparison, tolerance)
 
 
 def _verify_file(args: argparse.Namespace) -> None:
@@ -193,10 +211,10 @@ def _demo(args: argparse.Namespace) -> None:
         (args.output / "balanced.json", certificate_text(balanced)),
     ])
     print("Uneven warehouse allocation")
-    _summary(uneven)
+    _summary(uneven, tolerance)
     print()
     print("Proportional warehouse allocation")
-    _summary(balanced)
+    _summary(balanced, tolerance)
     print()
     print("Wrote report.html, uneven.json and balanced.json.")
 
@@ -220,6 +238,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                          help="shared risk threshold as an exact decimal (default: 0.05)")
     compare.add_argument("--report", type=Path, help="write a self-contained comparison report")
     compare.set_defaults(handler=_compare_files)
+    for command in (run, compare):
+        command.add_argument("--tolerance-count", type=_tolerance_count,
+                             help="preset maximum acceptable number of exceptions in the lot")
     check = commands.add_parser("verify", help="Validate an exact JSON certificate.")
     check.add_argument("certificate", type=Path)
     check.add_argument("--plan", type=Path, help="verify that the certificate matches this CSV")

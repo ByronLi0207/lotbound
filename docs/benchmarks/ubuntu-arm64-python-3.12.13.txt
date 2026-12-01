@@ -1,21 +1,27 @@
 CPython 3.12.13 on Linux aarch64
+OS release Ubuntu 24.04.5 LTS (kernel 6.8.0-147-generic)
 CPU aarch64 (CPU implementer 0x61, part 0x000)
-Git revision 58fc8ccb5a34c974f2750e09323d212d2ac201d0
+Logical CPUs 1
+Execution context virtual-machine
+Physical host macOS 27.2.1, Apple M4 Pro
+Virtualization Apple Virtualization via Lima
+Git revision 17be748a3565062d6e061b4c4ebc5742695f7ab4
+Git checkout clean
 
 Million-unit sparse audit
   4 strata of 250,000 with samples of 25, 50, 75 and 100. Alpha = 1/20.
-  Individual wall times (s) 0.001017, 0.000953, 0.000950, 0.000830, 0.000822.
-  Median wall time 0.000950 s over 5 runs.
+  Individual wall times (s) 0.001083, 0.000915, 0.000842, 0.000832, 0.000825.
+  Median wall time 0.000842 s over 5 runs.
   Upper count 28,230. First excluded 28,231.
 
 Many-stratum dense audit
   125 strata of 8,000 with 4,000 sampled per stratum. Alpha = 1/20.
-  Individual wall times (s) 0.012428, 0.012923, 0.012833, 0.012749, 0.012538.
-  Median wall time 0.012749 s over 5 runs.
+  Individual wall times (s) 0.012657, 0.012752, 0.012689, 0.012692, 0.012642.
+  Median wall time 0.012689 s over 5 runs.
   Upper count 4. First excluded 5.
 
 Fixed-total worst-case query
   1 stratum of 1,000,000 with 500,000 sampled. K = 100,000.
-  Individual wall times (s) 0.956884, 0.845608, 0.696136.
-  Median wall time 0.845608 s over 3 runs.
+  Individual wall times (s) 0.646752, 0.643120, 0.668952.
+  Median wall time 0.646752 s over 3 runs.
   Exact probability uses a 137,849-bit numerator and 245,880-bit denominator.

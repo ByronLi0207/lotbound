@@ -369,3 +369,57 @@ def test_audit_labels_nominal_confidence_and_repeated_sample_coverage(tmp_path, 
     assert "95% nominal confidence" in stdout
     assert "repeated samples" in stdout
     assert "full-lot bound" in stdout
+
+
+@pytest.mark.parametrize(
+    ("limit", "decision"),
+    [("4", "supported (upper bound 4 <= 4)"),
+     ("3", "insufficient evidence (upper bound 4 > 3)"),
+     ("10", "supported (upper bound 4 <= 10)")],
+)
+def test_audit_applies_the_preset_tolerance(tmp_path, capsys, limit, decision):
+    plan = plan_file(tmp_path, "Front,5,4,0\nBack,5,1,0\n")
+    report = tmp_path / "audit.html"
+
+    assert main(["audit", str(plan), "--tolerance-count", limit, "--report", str(report)]) == 0
+
+    assert f"Tolerance decision: {decision}." in capsys.readouterr().out
+    html = report.read_text(encoding="utf-8")
+    assert f"At most {limit} exceptions" in html
+    if limit == "3":
+        assert "insufficient evidence" in html.lower()
+
+
+def test_compare_applies_one_tolerance_to_both_plans(tmp_path, capsys):
+    primary = plan_file(tmp_path, "Front,5,4,0\nBack,5,1,0\n")
+    comparison = plan_file(tmp_path, "Front,5,3,0\nBack,5,2,0\n", filename="other.csv")
+    report = tmp_path / "comparison.html"
+
+    assert main(["compare", str(primary), str(comparison),
+                 "--tolerance-count", "3", "--report", str(report)]) == 0
+
+    stdout = capsys.readouterr().out
+    assert "Tolerance decision: insufficient evidence (upper bound 4 > 3)." in stdout
+    assert "Tolerance decision: supported (upper bound 3 <= 3)." in stdout
+    html = report.read_text(encoding="utf-8").lower()
+    assert "at most 3 exceptions" in html
+    assert "insufficient evidence" in html
+    assert "supports tolerance" in html
+
+
+@pytest.mark.parametrize(
+    ("limit", "message"),
+    [("-1", "nonnegative integer"), ("2.5", "nonnegative integer"), ("11", "between zero and the lot size")],
+)
+def test_audit_rejects_invalid_tolerance_before_solving(tmp_path, capsys, monkeypatch, limit, message):
+    plan = plan_file(tmp_path, "Front,5,4,0\nBack,5,1,0\n")
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("Invalid tolerance triggered the exact solver")
+
+    monkeypatch.setattr(cli, "audit", fail_if_called)
+    with pytest.raises(SystemExit) as exc:
+        main(["audit", str(plan), "--tolerance-count", limit])
+
+    assert exc.value.code == 2
+    assert message in capsys.readouterr().err.lower()

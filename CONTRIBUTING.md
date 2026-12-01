@@ -17,11 +17,27 @@ The Windows job runs the locked pytest suite and full Git scan, scans the built 
 
 Please include a small reproducer when reporting an incorrect bound. Use a synthetic CSV or an explicitly redistributable example. Changes to the probability or endpoint convention should include an independent reference calculation and tests of exact equality at `alpha`.
 
-Check the base R reference fixture with `Rscript --vanilla scripts/verify_r_reference.R`. To refresh it, use `Rscript --vanilla scripts/reference.R tests/fixtures/r_boundaries.csv`. To refresh the demo, copy the generated `build/report.html` to `assets/warehouse-report.html`. Capture the same page in a browser at a desktop viewport for the README image. Review the visible numbers and tabular layout at desktop and mobile widths.
+Check the base R reference fixture with `Rscript --vanilla scripts/verify_r_reference.R` using R 4.5.2. To refresh the fixture, run `Rscript --vanilla scripts/reference.R tests/fixtures/r_boundaries.csv`.
+
+## Capture and check the demo
+
+Use Node 20 or newer for this optional browser check. The pinned Playwright install and browser go under the ignored `build/` directory.
+
+```sh
+PYTHONPATH=src python3 -m lotbound demo
+npm install --prefix build/playwright --no-save --no-package-lock playwright@1.66.0-alpha-2026-11-18
+export PLAYWRIGHT_BROWSERS_PATH="$PWD/build/playwright-browsers"
+build/playwright/node_modules/.bin/playwright install --only-shell chromium
+node scripts/capture_report.mjs build/report.html build/report-captures
+```
+
+The script captures desktop and 320-pixel views and checks page and table width with the reference CSV expanded. To update the README preview, review both PNGs, then copy `build/report-captures/warehouse-report.png` to `assets/warehouse-report.png` and `build/report.html` to `assets/warehouse-report.html`. The workflow checks layout on pushes and pull requests. The `browser_check` input controls it in manually dispatched runs.
+
+## Scan release content
 
 Keep release text in English and remove identifying file metadata before committing. Stage intentional release changes before running the scan. It checks staged Git objects, local branch and tag names, and history reachable from local refs. Use a full checkout so the scan can inspect files removed by later commits. The CI script also scans the contents of the built wheel and source archive.
 
-The text checks use patterns for CJK characters, email addresses, local paths, and recognized credential formats. Set `LOTBOUND_PRIVATE_TERMS` in your local shell to one private name or identifier per line for case-insensitive literal matching. Diagnostics report categories and counts without printing matched text or affected ref names.
+The text checks use patterns for CJK characters, email addresses, selected local path patterns, recognized credential formats, and common credential assignments. Set `LOTBOUND_PRIVATE_TERMS` in your local shell to one private name or identifier per line for case-insensitive literal matching. Diagnostics report categories and counts without printing matched text or affected ref names.
 
 ```sh
 export LOTBOUND_PRIVATE_TERMS="$(printf '%s\n' 'Private Project Name' 'Internal Identifier')"

@@ -1,6 +1,6 @@
 # LotBound certificate, version 1
 
-A certificate is a UTF-8 JSON file up to 2 MiB containing an object with exactly these fields.
+A certificate is a UTF-8 JSON file up to 2 MiB containing an object with exactly these fields. Both reading and serialization enforce the same byte limit.
 
 | Field | Meaning |
 | --- | --- |

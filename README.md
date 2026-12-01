@@ -2,6 +2,14 @@
 
 LotBound computes an exact finite-population upper bound after a stratified random inspection finds zero exceptions.
 
+From the repository root with **Python 3.9 or newer**, run the demo.
+
+```sh
+PYTHONPATH=src python3 -m lotbound demo
+```
+
+The demo prints upper bounds of **776** and **147** and writes `build/report.html`. [Uneven plan CSV](src/lotbound/data/warehouse-uneven.csv), [proportional plan CSV](src/lotbound/data/warehouse-balanced.csv).
+
 ![LotBound report showing 95% upper bounds of 776 and 147 exceptions for two 200-item warehouse sampling plans.](assets/warehouse-report.png)
 
 [Download the standalone HTML demo](assets/warehouse-report.html?raw=1) and open it in a browser.
@@ -17,13 +25,7 @@ For a preset tolerance of **2%** (200 exceptions), zero findings under the propo
 
 If your samples have fixed quotas by batch, site, or warehouse zone, the chance of missing every exception depends on where the exceptions are. LotBound maximizes that chance over all allowed placements, then returns the cutoff and an allocation that attains it. You can share the exact calculation as a JSON certificate or show the sampling coverage and allocation in an offline HTML report.
 
-## Quick start
-
-From the repository root, run the bundled demo with **Python 3.9 or newer**.
-
-```sh
-PYTHONPATH=src python3 -m lotbound demo
-```
+## Installation and tests
 
 In PowerShell, run the same source demo with these commands.
 
@@ -47,7 +49,7 @@ The contributor guide includes the full Linux CI and release checks. [Contributi
 
 ### Install from a wheel
 
-Build the wheel from a checkout and install it in a separate environment. If you already have the verified wheel, start with the environment and installation commands and point them to your copy. The wheel has no runtime dependencies.
+Build the wheel from a checkout and install it in a separate environment. If you already have a wheel and its supplied `SHA256SUMS`, check the files with `shasum -a 256 -c SHA256SUMS` or `sha256sum -c SHA256SUMS` from the archive directory. Then create the environment and point the installation command to your wheel. The wheel has no runtime dependencies.
 
 ```sh
 uv build --wheel --no-sources --out-dir build/wheel
@@ -64,7 +66,7 @@ The installed demo prints upper bounds of **776** and **147** and saves the repo
 
 1. Before inspecting, set the maximum acceptable exception count `T` and the risk threshold `alpha`.
 2. Use a complete sampling frame in which every unit in the lot belongs to exactly one stratum. Include unsampled strata. Establish uniform random selection without replacement independently within each stratum and verify that inspection classifies each sampled unit correctly. The CSV records stratum names and counts, so the sampling and classification checks occur separately.
-3. After zero findings, compare the inclusive upper bound with `T`. If `upper <= T`, the result supports the tolerance at the stated nominal confidence level under that design. If `upper > T`, the zero findings are insufficient to establish the tolerance.
+3. After zero findings, pass `--tolerance-count T` to print the decision or compare the inclusive upper bound with `T` directly. If `upper <= T`, the result supports the tolerance at the stated nominal confidence level under that design. If `upper > T`, the zero findings are insufficient to establish the tolerance.
 
 Prepare a UTF-8 CSV up to 128 KiB with one row per stratum. Use the exact header and column order shown below. LotBound trims leading and trailing whitespace from stratum names before checking uniqueness. Enter zero in the `exceptions` column after a zero-finding inspection. Set `sample` to zero for an unsampled stratum and include it in the population.
 
@@ -77,12 +79,12 @@ Back,5,1,0
 Save this as `plan.csv`, then run:
 
 ```sh
-uv run --no-dev lotbound audit plan.csv --alpha 0.05 \
+uv run --no-dev lotbound audit plan.csv --alpha 0.05 --tolerance-count 4 \
   --certificate build/audit.json --report build/audit.html
 uv run --no-dev lotbound verify build/audit.json --plan plan.csv --alpha 0.05
 ```
 
-This example prints an upper count of **4** and a first excluded count of **5**. The certificate contains exact rational probabilities and placements at both the retained and excluded endpoints. The verifier checks the two placements by local exchange inequalities and recomputes their probabilities without rerunning the allocation search. Verification prints the recorded threshold as a percentage and an exact fraction. Use `--plan` and `--alpha` to require a match with the agreed design and threshold. Specify output paths that refer to distinct files from one another and from the input plan. [Certificate fields and verification](docs/certificate.md).
+This example prints an upper count of **4** and a first excluded count of **5**. The upper bound equals the preset tolerance of 4 and supports it. A tolerance of 3 yields insufficient evidence. `--tolerance-count` accepts any integer from zero through the lot size. The certificate contains exact rational probabilities and placements at both the retained and excluded endpoints. The verifier checks the two placements by local exchange inequalities and recomputes their probabilities without rerunning the allocation search. Verification prints the recorded threshold as a percentage and an exact fraction. Use `--plan` and `--alpha` to require a match with the agreed design and threshold. Specify output paths that refer to distinct files from one another and from the input plan. [Certificate fields and verification](docs/certificate.md).
 
 ### Compare two plans
 
@@ -90,8 +92,12 @@ Pass two zero-finding CSVs with the same stratum names and population sizes. Sam
 
 ```sh
 uv run --no-dev lotbound compare src/lotbound/data/warehouse-uneven.csv \
-  src/lotbound/data/warehouse-balanced.csv --alpha 0.05 --report build/comparison.html
+  src/lotbound/data/warehouse-balanced.csv --alpha 0.05 --tolerance-count 200 --report build/comparison.html
 ```
+
+Before inspection, evaluate `worst_case(strata, T + 1)` at the first unacceptable count. If its maximum miss probability is at most `alpha`,
+zero findings would put the upper bound at or below `T`. At `T = 200`, the warehouse plans give about **63.82%** for the uneven plan
+and **1.65%** for the proportional plan at 201 exceptions. [Runnable plan assessment](docs/python-api.md#assess-a-plan-before-inspection).
 
 ### Python
 

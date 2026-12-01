@@ -4,7 +4,7 @@ from fractions import Fraction
 from html import escape
 from typing import Optional
 
-from .core import AuditResult, validate_comparison
+from .core import AuditResult, validate_comparison, validate_tolerance
 from .display import nominal_percent, percent, risk_relation
 
 
@@ -197,6 +197,10 @@ tfoot th, tfoot td { border-bottom: 0; font-weight: 740; }
 """
 
 
+def _rate_label(value: Fraction) -> str:
+    return escape(percent(value, places=4, approximate_prefix="≈"))
+
+
 def _endpoint_probability(probability: Fraction, alpha: Fraction) -> str:
     label = percent(probability, approximate_prefix="≈")
     relation = risk_relation(probability, alpha)
@@ -212,7 +216,7 @@ def _card(result: AuditResult, title: str, variant: str, alpha_label: str) -> st
     upper = result.upper
     excluded = result.first_excluded
     fraction = (
-        f'<span class="metric-rate">{escape(percent(Fraction(upper.total, population), places=2))}'
+        f'<span class="metric-rate">{_rate_label(Fraction(upper.total, population))}'
         " of population</span>"
         if population
         else ""
@@ -256,7 +260,7 @@ def _coverage_bar(coverage: Fraction, max_coverage: Fraction, variant: str, labe
               <span class="track" aria-hidden="true">
                 <span class="fill {variant}" style="width:{width:.6f}%"></span>
               </span>
-              <span class="series-value">{escape(percent(coverage, places=2))}</span>
+              <span class="series-value">{_rate_label(coverage)}</span>
             </span>"""
 
 
@@ -292,12 +296,12 @@ def _audit_table(label: Optional[str], rows: list[tuple[str, int, int, int]]) ->
 def _tolerance_panel(
     tolerance: int, population: int, plans: list[tuple[str, AuditResult]]
 ) -> str:
-    if type(tolerance) is not int or not 0 <= tolerance <= population:
-        raise ValueError("Tolerance must be an integer count between zero and the lot size.")
+    validate_tolerance(tolerance, population)
     rate = escape(nominal_percent(Fraction(tolerance, population)))
     outcomes = "".join(
-        f"<div><dt>{label}</dt><dd>Bound "
-        f"{'is within' if result.upper.total <= tolerance else 'exceeds'} tolerance</dd></div>"
+        f"<div><dt>{label}</dt><dd>"
+        f"{'Supports tolerance' if result.upper.total <= tolerance else 'Insufficient evidence'}"
+        "</dd></div>"
         for label, result in plans
     )
     return f"""
@@ -316,7 +320,7 @@ def _reference_panel(reference: AuditResult, alpha: Fraction, population: int) -
     ):
         raise ValueError("Reference requires one stratum spanning the lot and the same confidence.")
     stratum = reference.strata[0]
-    rate = escape(percent(Fraction(reference.upper.total, population), places=2))
+    rate = _rate_label(Fraction(reference.upper.total, population))
     return f"""
       <section class="module" aria-labelledby="reference-heading">
         <h2 id="reference-heading">Simple random sample reference</h2>
@@ -414,7 +418,7 @@ def render_report(
     )
     chart_note = (
         f"Share of units inspected within each stratum. "
-        f"Shared scale 0 to {escape(percent(max_coverage, places=2))}."
+        f"Shared scale 0 to {_rate_label(max_coverage)}."
         if max_coverage
         else "Each stratum has zero sampled units."
     )

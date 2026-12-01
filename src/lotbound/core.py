@@ -46,6 +46,12 @@ class AuditResult:
 _COMPARISON_ERROR = "Comparison requires the same strata, populations and confidence."
 
 
+def validate_tolerance(tolerance: int, population: int) -> None:
+    """Require an integer exception limit within the lot."""
+    if type(tolerance) is not int or not 0 <= tolerance <= population:
+        raise ValueError("Tolerance must be an integer count between zero and the lot size.")
+
+
 def validate_comparison_plans(
     primary: Iterable[Stratum], comparison: Iterable[Stratum]
 ) -> None:

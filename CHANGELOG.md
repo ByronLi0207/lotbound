@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Apply a preset exception tolerance to audit and comparison commands and their reports.
+- Distinguish sparse coverage and mark rounded percentages in the HTML report.
+- Enforce the certificate size limit during serialization and verify exact zero reference probabilities.
+- Add pre-inspection plan assessment, a 128-stratum exact reference test, and Python 3.9 benchmark evidence.
+- Script screenshot capture and the 320-pixel layout check and expand privacy and credential pattern checks.
+
 - Check comparison populations before either calculation and label confidence as nominal in the CLI and reports.
 - Explain complete sampling frames, the decision rule after zero findings, repeated-sample coverage, and tied placements.
 - Label each compared count with its plan, support narrow mobile screens, and show the tolerance decision and lot-wide reference in the demo.
