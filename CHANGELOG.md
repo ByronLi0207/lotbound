@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Assess design-only CSVs before inspection and handle full-lot tolerances without evaluating an infeasible count.
+- Emit JSON summaries, support explicit comparison labels, and verify recorded tolerances and printed exact risk fractions.
+- Label coverage bars for grayscale reading, move the coverage qualification next to the confidence level, and capture a compact README preview.
+- Test long labels and maximum-size counts at 320 pixels and profile I/O and verification at the supported design limits.
+
 - Apply a preset exception tolerance to audit and comparison commands and their reports.
 - Distinguish sparse coverage and mark rounded percentages in the HTML report.
 - Enforce the certificate size limit during serialization and verify exact zero reference probabilities.

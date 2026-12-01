@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Render the offline warehouse demo with a pinned browser and check the narrow layout.
+// Capture the offline warehouse demo and check narrow layouts with a pinned browser.
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -13,9 +13,13 @@ const defaultModule = join(project, "build/playwright/node_modules/playwright");
 const playwrightPath = resolve(process.env.LOTBOUND_PLAYWRIGHT_DIR ?? defaultModule);
 const [reportPath = join(project, "build/report.html"),
        outputPath = join(project, "build/report-captures"),
+       comparisonPath,
        extra] = process.argv.slice(2);
 
-assert.equal(extra, undefined, "Usage: node scripts/capture_report.mjs [report.html] [output-directory]");
+assert.equal(
+  extra, undefined,
+  "Usage: node scripts/capture_report.mjs [report.html] [output-directory] [stress-comparison.html]",
+);
 process.env.PLAYWRIGHT_BROWSERS_PATH ??= join(project, "build/playwright-browsers");
 
 let manifest;
@@ -46,6 +50,10 @@ async function checkNarrowLayout(page, state) {
         bottom: rectangle.bottom,
         width: table.clientWidth,
         scrollWidth: table.scrollWidth,
+        cells: [...table.querySelectorAll("caption, th, td")].map((cell) => ({
+          width: cell.clientWidth,
+          scrollWidth: cell.scrollWidth,
+        })),
       };
     }),
   }));
@@ -56,14 +64,31 @@ async function checkNarrowLayout(page, state) {
   for (const table of layout.tables) {
     assert.ok(table.left >= 0 && table.right <= 320, `A table exceeds the viewport (${state}).`);
     assert.equal(table.scrollWidth, table.width, `A table overflows at 320px (${state}).`);
+    for (const [index, cell] of table.cells.entries()) {
+      assert.ok(cell.scrollWidth <= cell.width, `Table cell ${index + 1} overflows at 320px (${state}).`);
+    }
   }
+}
+
+async function checkStressReport(page, path) {
+  await page.setContent(await readFile(path, "utf8"), { waitUntil: "load" });
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  await checkNarrowLayout(page, "custom comparison");
+  const labels = await page.locator(".audit-tables caption").allTextContents();
+  assert.ok(labels.every((label) => [...label].length === 64), "Both custom labels have 64 characters.");
+  const counts = await page.locator(".audit-tables td").allTextContents();
+  assert.ok(counts.includes("1,000,000"), "The custom comparison exercises a seven-digit count.");
+  assert.match(await page.locator(".badge").textContent(), /99\.9999999999% nominal confidence/);
+  const thresholds = await page.locator(".edge-threshold strong").allTextContents();
+  assert.deepEqual(thresholds, ["0.0000000001%", "0.0000000001%"]);
+  console.log("Validated the 320px custom comparison, including every table cell.");
 }
 
 const html = await readFile(reportPath, "utf8");
 const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage({
-    viewport: { width: 1200, height: 950 },
+    viewport: { width: 880, height: 950 },
     deviceScaleFactor: 1,
     colorScheme: "light",
     locale: "en-US",
@@ -74,8 +99,13 @@ try {
   await page.setContent(html, { waitUntil: "load" });
   await page.evaluate(() => document.fonts.ready.then(() => true));
 
-  const screenshot = { fullPage: true, animations: "disabled", caret: "hide", scale: "css" };
-  const desktop = await page.screenshot(screenshot);
+  const screenshot = { animations: "disabled", caret: "hide", scale: "css" };
+  const summary = await page.locator(".supplemental").boundingBox();
+  assert.ok(summary, "The demo includes a tolerance decision and simple random sample reference.");
+  const desktop = await page.screenshot({
+    ...screenshot,
+    clip: { x: 0, y: 0, width: 880, height: Math.ceil(summary.y + summary.height + 12) },
+  });
 
   await page.setViewportSize({ width: 320, height: 844 });
   for (const name of ["Uneven", "Proportional"]) {
@@ -94,7 +124,10 @@ try {
   );
   await checkNarrowLayout(page, "reference open");
   await page.evaluate(() => window.scrollTo(0, 0));
-  const mobile = await page.screenshot(screenshot);
+  const mobile = await page.screenshot({ ...screenshot, fullPage: true });
+  if (comparisonPath) {
+    await checkStressReport(page, comparisonPath);
+  }
 
   await mkdir(outputPath, { recursive: true });
   await Promise.all([
@@ -102,7 +135,7 @@ try {
     writeFile(join(outputPath, "warehouse-report-mobile.png"), mobile),
   ]);
   console.log(`Playwright ${playwrightVersion}, Chromium ${browser.version()}`);
-  console.log("Captured desktop and 320px mobile PNGs. Both plan tables and the open reference fit.");
+  console.log("Captured the README summary and 320px mobile report. Both tables and the open reference fit.");
 } finally {
   await browser.close();
 }

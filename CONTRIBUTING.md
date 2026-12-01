@@ -28,10 +28,11 @@ PYTHONPATH=src python3 -m lotbound demo
 npm install --prefix build/playwright --no-save --no-package-lock playwright@1.66.0-alpha-2026-11-18
 export PLAYWRIGHT_BROWSERS_PATH="$PWD/build/playwright-browsers"
 build/playwright/node_modules/.bin/playwright install --only-shell chromium
-node scripts/capture_report.mjs build/report.html build/report-captures
+PYTHONPATH=src python3 scripts/profile_io.py --comparison-report build/stress-report.html
+node scripts/capture_report.mjs build/report.html build/report-captures build/stress-report.html
 ```
 
-The script captures desktop and 320-pixel views and checks page and table width with the reference CSV expanded. To update the README preview, review both PNGs, then copy `build/report-captures/warehouse-report.png` to `assets/warehouse-report.png` and `build/report.html` to `assets/warehouse-report.html`. The workflow checks layout on pushes and pull requests. The `browser_check` input controls it in manually dispatched runs.
+The script captures a compact desktop preview and a 320-pixel view. It checks page and table width with the reference CSV expanded and individual cells in a custom comparison with 64-character labels, million-unit counts, and maximum-precision alpha. To update the README preview, review both PNGs, then copy `build/report-captures/warehouse-report.png` to `assets/warehouse-report.png` and `build/report.html` to `assets/warehouse-report.html`. The workflow checks layout on pushes and pull requests. The `browser_check` input controls it in manually dispatched runs.
 
 ## Scan release content
 

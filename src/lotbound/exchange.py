@@ -5,6 +5,7 @@ import json
 import re
 from fractions import Fraction
 from io import StringIO
+from itertools import chain
 from pathlib import Path
 from typing import Iterator, Optional, TextIO
 
@@ -19,22 +20,27 @@ from .core import (
 )
 
 
-_PLAN_HEADER = ["stratum", "population", "sample", "exceptions"]
+_DESIGN_HEADER = ["stratum", "population", "sample"]
+_PLAN_HEADER = [*_DESIGN_HEADER, "exceptions"]
 _CSV_BYTES = 128 * 1024
 _CERTIFICATE_BYTES = 2 * 1024 * 1024
 
 
-def _read_text(path: Path, limit: int) -> str:
+def _read_text(path: Path, limit: int, *, encoding: str = "utf-8-sig") -> str:
     with path.open("rb") as source:
         content = source.read(limit + 1)
     if len(content) > limit:
         raise ValueError(f"File exceeds the {limit:,}-byte limit.")
-    return content.decode("utf-8-sig")
+    return content.decode(encoding)
 
 
-def read_plan(stream: TextIO) -> tuple[Stratum, ...]:
-    """Read four required CSV columns and require zero reported exceptions."""
-    reader = csv.reader(stream, strict=True)
+def _read_strata_csv(stream: TextIO, *, observed: bool) -> tuple[Stratum, ...]:
+    header = _PLAN_HEADER if observed else _DESIGN_HEADER
+    field_count = "four" if observed else "three"
+    label = "CSV plan" if observed else "CSV design"
+    source = iter(stream)
+    first_line = next(source, "").removeprefix("\ufeff")
+    reader = csv.reader(chain((first_line,), source), strict=True)
     lines = []
 
     def rows() -> Iterator[Stratum]:
@@ -44,23 +50,23 @@ def read_plan(stream: TextIO) -> tuple[Stratum, ...]:
             next_line = reader.line_num + 1
             if not row:
                 continue
-            if len(row) != len(_PLAN_HEADER):
-                raise ValueError(f"CSV line {line}: expected four fields.")
+            if len(row) != len(header):
+                raise ValueError(f"CSV line {line}: expected {field_count} fields.")
             name, *counts = row
             if any(re.fullmatch(r"[0-9]{1,7}", count.strip()) is None for count in counts):
                 raise ValueError(f"CSV line {line}: use nonnegative integer counts.")
-            population, sample, exceptions = (int(count) for count in counts)
-            if exceptions != 0:
+            population, sample, *exceptions = (int(count) for count in counts)
+            if exceptions and exceptions[0] != 0:
                 raise ValueError(f"CSV line {line}: every stratum must report zero exceptions.")
             lines.append(line)
             yield Stratum(name.strip(), population, sample)
 
     try:
-        if next(reader, None) != _PLAN_HEADER:
-            raise ValueError("CSV header must be stratum,population,sample,exceptions.")
+        if next(reader, None) != header:
+            raise ValueError(f"CSV header must be {','.join(header)}.")
         return _validated_strata(rows(), locate_errors=True)
     except _StrataValidationError as error:
-        location = "CSV plan" if error.index is None else f"CSV line {lines[error.index]}"
+        location = label if error.index is None else f"CSV line {lines[error.index]}"
         detail = str(error)
         if error.previous_index is not None:
             detail += f" (first appeared on line {lines[error.previous_index]})"
@@ -69,8 +75,22 @@ def read_plan(stream: TextIO) -> tuple[Stratum, ...]:
         raise ValueError(f"Invalid CSV at line {reader.line_num}: {error}.") from None
 
 
+def read_plan(stream: TextIO) -> tuple[Stratum, ...]:
+    """Read four required CSV columns and require zero reported exceptions."""
+    return _read_strata_csv(stream, observed=True)
+
+
 def read_plan_file(path: Path) -> tuple[Stratum, ...]:
-    return read_plan(StringIO(_read_text(path, _CSV_BYTES), newline=""))
+    return read_plan(StringIO(_read_text(path, _CSV_BYTES, encoding="utf-8"), newline=""))
+
+
+def read_design(stream: TextIO) -> tuple[Stratum, ...]:
+    """Read three design columns: stratum, population and sample."""
+    return _read_strata_csv(stream, observed=False)
+
+
+def read_design_file(path: Path) -> tuple[Stratum, ...]:
+    return read_design(StringIO(_read_text(path, _CSV_BYTES, encoding="utf-8"), newline=""))
 
 
 def _fraction_record(value: Fraction) -> dict:

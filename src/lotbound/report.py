@@ -26,18 +26,27 @@ _CSS = """
 * { box-sizing: border-box; }
 body { margin: 0; }
 main { width: min(100% - 64px, 1120px); margin: 0 auto; padding: 26px 0 28px; }
-header, .brand, .metric, .legend, .module-title, .metric-context {
+.brand, .metric, .legend, .module-title, .metric-context {
   display: flex;
   align-items: center;
 }
-header { justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); padding-bottom: 14px; }
+header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 12px;
+  row-gap: 4px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 13px;
+}
 .brand { gap: 10px; font-size: 18px; font-weight: 760; letter-spacing: -.03em; }
 .brand, .emblem { flex-shrink: 0; }
 .emblem { display: inline-flex; align-items: end; gap: 3px; width: 29px; height: 29px; padding: 7px; border-radius: 8px; background: #203c34; }
 .emblem span { flex: 1; background: #caeea3; height: 40%; border-radius: 1px; }
 .emblem span:nth-child(2) { height: 70%; }
 .emblem span:nth-child(3) { height: 100%; }
-.badge { min-width: 0; padding: 5px 10px; border: 1px solid #c8d3bf; border-radius: 6px; color: #355346; background: #eef2e7; font-size: 12px; font-weight: 690; overflow-wrap: anywhere; }
+.badge { justify-self: end; min-width: 0; padding: 5px 10px; border: 1px solid #c8d3bf; border-radius: 6px; color: #355346; background: #eef2e7; font-size: 12px; font-weight: 690; overflow-wrap: anywhere; }
+.confidence-note { grid-column: 2; justify-self: end; max-width: 58ch; color: var(--muted); text-align: right; font-size: 11px; line-height: 1.4; }
 .intro { margin: 26px 0 20px; }
 h1, h2, p, dl, dd { margin: 0; }
 h1 { font-size: clamp(28px, 4.5vw, 49px); font-weight: 740; letter-spacing: -.053em; line-height: 1.12; }
@@ -63,7 +72,7 @@ h1 { font-size: clamp(28px, 4.5vw, 49px); font-weight: 740; letter-spacing: -.05
   --card-accent: #244434;
   --card-chip: #f3f8eb;
 }
-.card h2 { font-size: 13px; font-weight: 700; letter-spacing: .02em; }
+.card h2 { font-size: 13px; font-weight: 700; letter-spacing: .02em; overflow-wrap: anywhere; }
 .metric { gap: 15px; flex-wrap: wrap; margin: 5px 0 3px; }
 .big-number {
   color: var(--card-accent);
@@ -111,16 +120,34 @@ h1 { font-size: clamp(28px, 4.5vw, 49px); font-weight: 740; letter-spacing: -.05
 .module h2 { font-size: 17px; font-weight: 730; letter-spacing: -.025em; }
 .supplemental { margin-top: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); }
 .decision-results { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 9px; font-size: 12px; }
+.decision-results div { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .decision-results dt { color: var(--muted); }
 .decision-results dd, .reference strong { font-weight: 730; }
 .reference { margin-top: 5px; font-size: 13px; }
 .reference-details { margin-top: 6px; font-size: 12px; }
 .reference-details summary { width: fit-content; cursor: pointer; color: #0b604e; }
 .reference-details pre { margin: 5px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.legend { gap: 12px; flex-wrap: wrap; min-height: 24px; color: var(--muted); font-size: 12px; }
-.swatch { display: inline-block; width: 9px; height: 9px; margin-right: 5px; border-radius: 2px; }
-.swatch.observed, .fill.observed { background-color: var(--observed); }
-.swatch.comparison, .fill.comparison { background-color: var(--comparison); }
+.legend { gap: 6px 12px; flex-wrap: wrap; min-height: 24px; max-width: 100%; color: var(--muted); font-size: 12px; }
+.legend-item {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.series-key {
+  border: 1px solid #bbc8bd;
+  border-radius: 3px;
+  color: var(--ink);
+  text-align: center;
+  font-size: 10px;
+  font-weight: 750;
+  line-height: 1.2;
+}
+.fill.observed { background-color: var(--observed); }
+.fill.comparison { background-color: var(--comparison); }
 .chart { margin-top: 8px; }
 .chart-row {
   display: grid;
@@ -134,6 +161,7 @@ h1 { font-size: clamp(28px, 4.5vw, 49px); font-weight: 740; letter-spacing: -.05
 .chart-row dt { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
 .chart-row dd { min-width: 0; display: grid; gap: 2px; }
 .series { display: grid; grid-template-columns: minmax(0, 1fr) 66px; align-items: center; gap: 6px; min-height: 14px; }
+.series.with-key { grid-template-columns: 16px minmax(0, 1fr) 66px; }
 .track { height: 7px; border-radius: 2px; background: #e9ede4; }
 .fill { display: block; height: 100%; border-radius: inherit; }
 .series-value { color: var(--muted); font-size: 11px; text-align: right; line-height: 1.2; }
@@ -141,19 +169,20 @@ h1 { font-size: clamp(28px, 4.5vw, 49px); font-weight: 740; letter-spacing: -.05
   display: grid;
   align-items: start;
   gap: 12px 14px;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 264px), 1fr));
   margin-top: 8px;
 }
 table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12px; }
-.plan-caption { padding: 5px 6px; border-radius: 5px; text-align: left; background: #eef2e7; font-weight: 730; }
+.plan-caption { padding: 5px 6px; border-radius: 5px; text-align: left; background: #eef2e7; font-weight: 730; overflow-wrap: anywhere; }
 th, td { padding: 6px 3px; text-align: right; border-bottom: 1px solid #e9ece3; }
 th[scope="row"], .stratum-header { text-align: left; padding-left: 0; }
 th:last-child, td:last-child { padding-right: 0; }
 thead th { font-size: 11px; font-weight: 750; color: var(--muted); overflow-wrap: anywhere; }
-.stratum-header { width: 28%; }
+.stratum-header { width: 26%; }
 tbody th { overflow-wrap: anywhere; font-weight: 640; }
 td, tfoot th { white-space: nowrap; }
 tfoot th, tfoot td { border-bottom: 0; font-weight: 740; }
+tfoot td { font-weight: 660; }
 .fine-print { margin-top: 6px; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .methods {
   margin-top: 14px;
@@ -180,6 +209,7 @@ tfoot th, tfoot td { border-bottom: 0; font-weight: 740; }
 }
 @media (max-width: 580px) {
   main { width: calc(100% - 28px); padding-top: 14px; }
+  .confidence-note { grid-column: 1 / -1; }
   .intro { margin: 18px 0 15px; }
   .bounds.compared { grid-template-columns: minmax(0, 1fr); }
   .card { padding: 15px; }
@@ -195,6 +225,18 @@ tfoot th, tfoot td { border-bottom: 0; font-weight: 740; }
   .card, .module, .methods { break-inside: avoid; print-color-adjust: exact; }
 }
 """
+
+
+def validate_plan_label(label: str) -> str:
+    """Validate a user-provided name for a sampling plan."""
+    if (
+        not isinstance(label, str)
+        or not 1 <= len(label) <= 64
+        or not label.isprintable()
+        or label != label.strip()
+    ):
+        raise ValueError("Plan labels must be trimmed, printable, and 1 to 64 characters long.")
+    return label
 
 
 def _rate_label(value: Fraction) -> str:
@@ -252,11 +294,15 @@ def _card(result: AuditResult, title: str, variant: str, alpha_label: str) -> st
       </article>"""
 
 
-def _coverage_bar(coverage: Fraction, max_coverage: Fraction, variant: str, label: str) -> str:
+def _coverage_bar(
+    coverage: Fraction, max_coverage: Fraction, variant: str, label: str, key: Optional[str] = None
+) -> str:
     width = float(coverage / max_coverage) * 100 if max_coverage else 0
+    key_markup = f'<span class="series-key" aria-hidden="true">{key}</span>' if key else ""
     return f"""
-            <span class="series">
+            <span class="series{' with-key' if key else ''}">
               <span class="sr-only">{label} coverage </span>
+              {key_markup}
               <span class="track" aria-hidden="true">
                 <span class="fill {variant}" style="width:{width:.6f}%"></span>
               </span>
@@ -342,11 +388,23 @@ def render_report(
     synthetic: bool = False,
     tolerance: Optional[int] = None,
     reference: Optional[AuditResult] = None,
+    primary_label: Optional[str] = None,
+    comparison_label: Optional[str] = None,
 ) -> str:
-    """Render an audit, optional comparison, decision tolerance, and SRS reference."""
+    """Render an audit with optional comparison, plan labels, tolerance, and SRS reference."""
     compared = comparison is not None
-    primary_label, comparison_label = (
+    default_primary, default_comparison = (
         ("Uneven", "Proportional") if synthetic else ("Primary", "Comparison")
+    )
+    primary_name = (
+        f"<bdi>{escape(validate_plan_label(primary_label))}</bdi>"
+        if primary_label is not None
+        else default_primary if compared else "Sample allocation"
+    )
+    comparison_name = (
+        f"<bdi>{escape(validate_plan_label(comparison_label))}</bdi>"
+        if comparison_label is not None
+        else default_comparison
     )
     comparison_rows = {}
     if comparison is not None:
@@ -357,10 +415,10 @@ def render_report(
         }
 
     alpha = escape(nominal_percent(result.alpha))
-    title = f"{primary_label} sample allocation" if compared else "Sample allocation"
+    title = f"{primary_name} sample allocation" if compared else primary_name
     cards = _card(result, title, "observed", alpha)
     if comparison is not None:
-        cards += _card(comparison, f"{comparison_label} sample allocation", "comparison", alpha)
+        cards += _card(comparison, f"{comparison_name} sample allocation", "comparison", alpha)
 
     coverage_rows = []
     table_rows = []
@@ -383,23 +441,23 @@ def render_report(
     )
     chart_rows = []
     for name, observed_rate, comparison_rate in coverage_rows:
-        bars = _coverage_bar(observed_rate, max_coverage, "observed", primary_label)
+        bars = _coverage_bar(observed_rate, max_coverage, "observed", primary_name, "A" if compared else None)
         if compared:
-            bars += _coverage_bar(comparison_rate, max_coverage, "comparison", comparison_label)
+            bars += _coverage_bar(comparison_rate, max_coverage, "comparison", comparison_name, "B")
         chart_rows.append(
             f'<div class="chart-row"><dt><bdi>{name}</bdi></dt><dd>{bars}</dd></div>'
         )
 
-    tables = _audit_table(primary_label if compared else None, table_rows)
+    tables = _audit_table(primary_name if compared or primary_label is not None else None, table_rows)
     if compared:
-        tables += _audit_table(comparison_label, comparison_table_rows)
+        tables += _audit_table(comparison_name, comparison_table_rows)
     chart_rows_html = "\n".join(chart_rows)
     population = sum(stratum.population for stratum in result.strata)
     panels = []
     if tolerance is not None:
-        plans = [(primary_label if compared else "Sample allocation", result)]
+        plans = [(primary_name, result)]
         if comparison is not None:
-            plans.append((comparison_label, comparison))
+            plans.append((comparison_name, comparison))
         panels.append(_tolerance_panel(tolerance, population, plans))
     if reference is not None:
         panels.append(_reference_panel(reference, result.alpha, population))
@@ -410,8 +468,8 @@ def render_report(
     synthetic_label = "<strong>Synthetic warehouse data.</strong> " if synthetic else ""
     legend = (
         f"""<div class="legend" aria-label="Chart legend">
-             <span><i class="swatch observed" aria-hidden="true"></i>{primary_label}</span>
-             <span><i class="swatch comparison" aria-hidden="true"></i>{comparison_label}</span>
+             <span class="legend-item"><span class="series-key" aria-hidden="true">A</span>{primary_name}</span>
+             <span class="legend-item"><span class="series-key" aria-hidden="true">B</span>{comparison_name}</span>
            </div>"""
         if compared
         else ""
@@ -423,9 +481,9 @@ def render_report(
         else "Each stratum has zero sampled units."
     )
     intro = (
-        "Exact upper bounds for two plans on the same lot, each conditional on zero detected exceptions."
+        "Exact upper bounds after zero findings in each sampling plan on the same lot."
         if compared
-        else "Exact one-sided confidence bound for a finite population after zero detected exceptions."
+        else "Exact one-sided upper bound after zero findings in a finite lot."
     )
     return f"""<!doctype html>
 <html lang="en">
@@ -444,6 +502,8 @@ def render_report(
         LotBound
       </div>
       <p class="badge">{confidence} nominal confidence</p>
+      <p class="confidence-note">Coverage is at least this level across repeated samples under the
+        design, with the full-lot bound after any finding.</p>
     </header>
     <div class="intro">
       <h1>How many exceptions could remain?</h1>
@@ -472,13 +532,11 @@ def render_report(
       </section>
     </div>
     <section class="methods" aria-labelledby="methods-heading">
-      <h2 id="methods-heading">Design and coverage</h2>
+      <h2 id="methods-heading">Design assumptions</h2>
       <p>Use a complete sampling frame with mutually exclusive strata. Draw a fixed-size simple
         random sample without replacement in each stratum, independently across strata.
         Confirm the sampling design and classification accuracy separately.</p>
-      <p>Repeated-sample coverage is at least the nominal confidence level under this design
-        if the rule uses the full lot size as the upper bound when any exception is found.
-        The miss probability is the chance of finding zero exceptions. Endpoint decisions
+      <p>The miss probability is the chance of finding zero exceptions. Endpoint decisions
         compare exact probabilities with the risk threshold.</p>
     </section>
   </main>

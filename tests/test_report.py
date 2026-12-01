@@ -59,6 +59,7 @@ class ReportTests(unittest.TestCase):
         self.assertIn("40%", html)
         self.assertIn("30%", html)
         self.assertIn("95%", html)
+        self.assertIn("Exact upper bounds after zero findings in each sampling plan", html)
         self.assertIn("Primary sample allocation", html)
         self.assertIn("Comparison sample allocation", html)
         self.assertIn('<caption class="plan-caption">Primary</caption>', html)
@@ -103,6 +104,10 @@ class ReportTests(unittest.TestCase):
 
         self.assertIn("99.9999999999% nominal confidence", html)
         self.assertRegex(
+            html, r'99\.9999999999% nominal confidence</p>\s*'
+            r'<p class="confidence-note">Coverage is at least this level across repeated samples',
+        )
+        self.assertRegex(
             html, r'Maximum miss probability</strong>\s+<span class="edge-threshold">Risk threshold '
             r'<strong>0\.0000000001%</strong>',
         )
@@ -140,8 +145,8 @@ class ReportTests(unittest.TestCase):
         self.assertIn("complete sampling frame", text)
         self.assertIn("mutually exclusive strata", text)
         self.assertIn("Confirm the sampling design and classification accuracy separately", text)
-        self.assertIn("Repeated-sample coverage is at least the nominal confidence level", text)
-        self.assertIn("full lot size as the upper bound when any exception is found", text)
+        self.assertIn("Coverage is at least this level across repeated samples", text)
+        self.assertIn("full-lot bound after any finding", text)
 
     def test_only_synthetic_comparison_is_labeled_synthetic(self):
         primary = audit([Stratum("North", 10, 4)])
@@ -156,8 +161,39 @@ class ReportTests(unittest.TestCase):
         self.assertIn("Proportional coverage ", html)
         self.assertIn('<caption class="plan-caption">Uneven</caption>', html)
         self.assertIn('<caption class="plan-caption">Proportional</caption>', html)
-        self.assertIn("each conditional on zero detected exceptions", html)
+        self.assertIn("Exact upper bounds after zero findings in each sampling plan", html)
         self.assertNotIn("Synthetic warehouse data", render_report(primary, comparison=comparison))
+
+    def test_provided_labels_are_escaped_and_coverage_bars_have_visible_keys(self):
+        lot = [Stratum("One", 10, 3)]
+        primary = audit(lot)
+        comparison = audit([Stratum("One", 10, 4)])
+        primary_label = 'Initial <script>alert("test")</script>'
+        comparison_label = "A" * 64
+
+        html = render_report(
+            primary, comparison=comparison,
+            primary_label=primary_label, comparison_label=comparison_label,
+        )
+        report = ReportHTML(html)
+
+        self.assertNotIn("script", report.tags)
+        self.assertIn(escape(primary_label), html)
+        self.assertIn(comparison_label, html)
+        self.assertIn('class="series-key" aria-hidden="true">A</span>', html)
+        self.assertIn('class="series-key" aria-hidden="true">B</span>', html)
+        self.assertIn('class="legend-item"', html)
+        solo = render_report(primary, primary_label=primary_label)
+        self.assertIn(escape(primary_label), solo)
+
+    def test_rejects_invalid_provided_labels(self):
+        from lotbound.report import validate_plan_label
+
+        result = audit([Stratum("One", 10, 3)])
+        self.assertEqual(validate_plan_label("A" * 64), "A" * 64)
+        for label in ("", " leading", "trailing ", "line\nbreak", "A" * 65):
+            with self.subTest(label=label), self.assertRaisesRegex(ValueError, "Plan labels"):
+                render_report(result, primary_label=label)
 
     def test_renders_optional_tolerance_decision_and_reproducible_reference(self):
         primary = audit([Stratum("North", 5, 4), Stratum("South", 5, 1)])

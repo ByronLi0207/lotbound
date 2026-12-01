@@ -328,7 +328,9 @@ def test_verify_accepts_and_prints_the_exact_risk_fraction(tmp_path, capsys):
     assert "expected alpha" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("alpha", ["1/0", "1/1", "0/7", "3/2", "1 / 3", "1/1000000000000000000"])
+@pytest.mark.parametrize(
+    "alpha", ["1/0", "1/1", "0/7", "3/2", "1 / 3", "1/" + "1" * 310, "0x1/0x0", "0x1/20"]
+)
 def test_verify_rejects_unbounded_or_invalid_rational_alpha(tmp_path, capsys, alpha):
     with pytest.raises(SystemExit) as exc:
         main(["verify", str(tmp_path / "missing.json"), "--alpha", alpha])
@@ -423,3 +425,103 @@ def test_audit_rejects_invalid_tolerance_before_solving(tmp_path, capsys, monkey
 
     assert exc.value.code == 2
     assert message in capsys.readouterr().err.lower()
+
+
+@pytest.mark.parametrize(("tolerance", "risk", "decision"), [
+    ("3", "20% (exactly 1/5)", "insufficient evidence"),
+    ("4", "4% (exactly 1/25)", "supports tolerance"),
+])
+def test_assess_reports_exact_preinspection_miss_risk(tmp_path, capsys, tolerance, risk, decision):
+    design = plan_file(tmp_path, "Front,5,4\nBack,5,1\n", "stratum,population,sample\n")
+
+    assert main(["assess", str(design), "--tolerance-count", tolerance]) == 0
+
+    stdout = capsys.readouterr().out
+    assert "Planned sample: 5" in stdout
+    assert f"Maximum miss probability: {risk}." in stdout
+    assert f"If the inspection finds zero exceptions: {decision}." in stdout
+
+
+def test_assess_handles_full_lot_tolerance_without_calling_the_solver(tmp_path, capsys, monkeypatch):
+    design = plan_file(tmp_path, "One,5,2\n", "stratum,population,sample\n")
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("The full-lot tolerance has no unacceptable total")
+
+    monkeypatch.setattr(cli, "worst_case", fail_if_called, raising=False)
+    assert main(["assess", str(design), "--tolerance-count", "5"]) == 0
+    assert "No unacceptable total" in capsys.readouterr().out
+
+
+def test_assess_equality_at_the_risk_threshold_supports_tolerance(tmp_path, capsys):
+    design = plan_file(tmp_path, "One,5,1\n", "stratum,population,sample\n")
+    assert main(["assess", str(design), "--alpha", "0.2", "--tolerance-count", "3"]) == 0
+    assert "If the inspection finds zero exceptions: supports tolerance." in capsys.readouterr().out
+
+
+def test_assess_rejects_an_observation_csv(tmp_path, capsys):
+    plan = plan_file(tmp_path, "One,5,2,0\n")
+    with pytest.raises(SystemExit) as exc:
+        main(["assess", str(plan), "--tolerance-count", "3"])
+    assert exc.value.code == 2
+    assert "CSV header" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("limit", "met"), [(None, None), (4, True), (3, False)])
+def test_audit_can_emit_machine_readable_tolerance_fields(tmp_path, capsys, limit, met):
+    plan = plan_file(tmp_path, "Front,5,4,0\nBack,5,1,0\n")
+    certificate = tmp_path / "audit.json"
+    args = ["audit", str(plan), "--json", "--certificate", str(certificate)]
+    if limit is not None:
+        args += ["--tolerance-count", str(limit)]
+
+    assert main(args) == 0
+
+    result = json.loads(capsys.readouterr().out)
+    assert result["upper_bound"] == 4
+    assert result["first_excluded"] == 5
+    assert result["alpha"] == "1/20"
+    assert result["tolerance_count"] == limit
+    assert result["tolerance_met"] is met
+    assert "tolerance_count" not in json.loads(certificate.read_text(encoding="utf-8"))
+
+
+def test_compare_json_and_html_use_the_explicit_labels(tmp_path, capsys):
+    plan = plan_file(tmp_path, "Front,5,4,0\nBack,5,1,0\n")
+    other = plan_file(tmp_path, "Front,5,3,0\nBack,5,2,0\n", filename="other.csv")
+    report = tmp_path / "report.html"
+    assert main(["compare", str(plan), str(other), "--json", "--report", str(report),
+                 "--primary-label", "Preset <A>", "--comparison-label", "Preset B",
+                 "--tolerance-count", "3"]) == 0
+
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["primary"]["label"] == "Preset <A>"
+    assert payload["primary"]["tolerance_count"] == payload["comparison"]["tolerance_count"] == 3
+    assert payload["primary"]["tolerance_met"] is False
+    assert payload["comparison"]["label"] == "Preset B"
+    assert payload["comparison"]["tolerance_met"] is True
+    html = report.read_text(encoding="utf-8")
+    assert "Preset &lt;A&gt;" in html and "Preset B" in html
+    assert str(plan) not in html and str(other) not in html
+
+
+def test_verify_can_evaluate_a_recorded_tolerance(tmp_path, capsys):
+    certificate = tmp_path / "audit.json"
+    result = audit([Stratum("One", 5, 2)])
+    certificate.write_text(certificate_text(result), encoding="utf-8")
+
+    assert main(["verify", str(certificate), "--tolerance-count", "3"]) == 0
+    assert "Tolerance decision: supported (upper bound 3 <= 3)." in capsys.readouterr().out
+    assert main(["verify", str(certificate), "--tolerance-count", "2"]) == 0
+    assert "Tolerance decision: insufficient evidence (upper bound 3 > 2)." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("denominator", [10**20 + 1, 2**1100])
+def test_verify_round_trips_its_printed_exact_risk(tmp_path, capsys, denominator):
+    certificate = tmp_path / "audit.json"
+    result = audit([Stratum("One", 5, 2)], Fraction(1, denominator))
+    certificate.write_text(certificate_text(result), encoding="utf-8")
+
+    assert main(["verify", str(certificate)]) == 0
+    printed = capsys.readouterr().out.split("(exactly ", 1)[1].split(").", 1)[0]
+    assert main(["verify", str(certificate), "--alpha", printed]) == 0

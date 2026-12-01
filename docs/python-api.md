@@ -19,7 +19,7 @@ The Python `alpha` accepts a `fractions.Fraction` or a string parseable as a fra
 ## Assess a plan before inspection
 
 If `T` is the largest acceptable count and `T < population`, evaluate the maximum chance of zero findings at `T + 1`.
-A probability at or below `alpha` means the plan can establish that tolerance if the inspection finds zero exceptions.
+A probability at or below `alpha` means the plan can establish that tolerance if the inspection finds zero exceptions. When `T` equals the lot size, no feasible exception count exceeds it, so there is no first unacceptable total to evaluate.
 The chance of zero findings at unacceptable larger totals is no greater.
 
 ```python

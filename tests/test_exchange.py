@@ -4,10 +4,18 @@ from io import StringIO
 import pytest
 
 from lotbound.core import MAX_STRATA, Stratum, audit
-from lotbound.exchange import certificate_text, read_certificate, read_plan, read_plan_file
+from lotbound.exchange import (
+    certificate_text,
+    read_certificate,
+    read_design,
+    read_design_file,
+    read_plan,
+    read_plan_file,
+)
 
 
 HEADER = "stratum,population,sample,exceptions\n"
+DESIGN_HEADER = "stratum,population,sample\n"
 
 
 def read_rows(rows):
@@ -44,15 +52,6 @@ def test_earlier_invalid_row_is_reported_before_a_later_syntax_error():
         read_rows('Zero,0,0,0\n"unterminated\n')
 
 
-def test_plan_limits_report_the_physical_line_that_exceeds_the_limit():
-    with pytest.raises(ValueError, match="CSV line 4: .*total population"):
-        read_rows("First,999999,0,0\n\nSecond,2,0,0\nThird,3,0,0\n")
-
-    rows = "\n".join(f"Row{index},1,0,0\n" for index in range(MAX_STRATA + 1))
-    with pytest.raises(ValueError, match=f"CSV line {2 + 2 * MAX_STRATA}: .*{MAX_STRATA}"):
-        read_rows(rows)
-
-
 def test_header_only_plan_requires_a_stratum():
     with pytest.raises(ValueError, match="strata"):
         read_rows("\n")
@@ -63,6 +62,74 @@ def test_reading_file_preserves_csv_normalization(tmp_path):
     text = HEADER + '" North, loading ",10, 2,0\n\nStaging,25,0,0\n'
     path.write_bytes(text.replace("\n", "\r\n").encode("utf-8-sig"))
     assert read_plan_file(path) == (Stratum("North, loading", 10, 2), Stratum("Staging", 25, 0))
+
+
+def test_design_can_read_a_bom_and_quoted_fields_from_a_text_stream():
+    text = '\ufeff"stratum",population,sample\r\n" North, loading ", 10,2\r\n\r\nStaging,25,0\r\n'
+    assert read_design(StringIO(text, newline="")) == (
+        Stratum("North, loading", 10, 2), Stratum("Staging", 25, 0)
+    )
+
+
+def test_design_rejects_invalid_utf8_and_repeated_boms(tmp_path):
+    path = tmp_path / "design.csv"
+    path.write_bytes((DESIGN_HEADER + "First,5,2\n").encode("utf-8-sig") + b"\xff")
+    with pytest.raises(UnicodeDecodeError):
+        read_design_file(path)
+    path.write_bytes(("\ufeff" + DESIGN_HEADER + "First,5,2\n").encode("utf-8-sig"))
+    with pytest.raises(ValueError, match="CSV header"):
+        read_design_file(path)
+
+
+@pytest.mark.parametrize(
+    ("rows", "message"),
+    [
+        ("\n", "CSV design:.*strata"),
+        ('\n"Unterminated,5,2\n', "Invalid CSV at line 3"),
+        ("\nExtra,5,2,0\n", "CSV line 3: expected three fields"),
+        ("\nOversampled,1,2\n", "CSV line 3:.*sample"),
+        ('\n" Front\n",5,2\n\nFront ,4,1\n', "CSV line 6:.*duplicate stratum name.*line 3"),
+    ],
+)
+def test_design_reports_blank_and_invalid_records_with_physical_lines(rows, message):
+    with pytest.raises(ValueError, match=message):
+        read_design(StringIO(DESIGN_HEADER + rows, newline=""))
+
+
+@pytest.mark.parametrize(
+    ("reader", "header", "suffix"), [(read_design, DESIGN_HEADER, ""), (read_plan, HEADER, ",0")]
+)
+def test_design_and_plan_have_the_same_population_and_stratum_limits(reader, header, suffix):
+    rows = f"First,999999,0{suffix}\n\nSecond,2,0{suffix}\n"
+    with pytest.raises(ValueError, match="CSV line 4:.*total population"):
+        reader(StringIO(header + rows, newline=""))
+    rows = "\n".join(f"Row{index},1,0{suffix}\n" for index in range(MAX_STRATA + 1))
+    with pytest.raises(ValueError, match=f"CSV line {2 + 2 * MAX_STRATA}:.*{MAX_STRATA}"):
+        reader(StringIO(header + rows, newline=""))
+
+
+@pytest.mark.parametrize(
+    ("reader", "header", "row"),
+    [(read_design_file, DESIGN_HEADER, "East,12,4\n"), (read_plan_file, HEADER, "East,12,4,0\n")],
+)
+def test_design_and_plan_have_the_same_file_byte_limit(tmp_path, reader, header, row):
+    path = tmp_path / "input.csv"
+    text = (header + row).encode("utf-8-sig")
+    data = text + b"\n" * (128 * 1024 - len(text))
+    path.write_bytes(data)
+    assert reader(path) == (Stratum("East", 12, 4),)
+    path.write_bytes(data + b"\n")
+    with pytest.raises(ValueError, match="131,072-byte limit"):
+        reader(path)
+
+
+def test_design_and_observed_plan_formats_are_not_interchangeable():
+    with pytest.raises(ValueError, match="CSV header must be stratum,population,sample\\."):
+        read_design(StringIO(HEADER + "First,5,2,0\n", newline=""))
+    with pytest.raises(ValueError, match="CSV header must be stratum,population,sample,exceptions\\."):
+        read_plan(StringIO(DESIGN_HEADER + "First,5,2\n", newline=""))
+    with pytest.raises(ValueError, match="CSV line 2:.*zero exceptions"):
+        read_rows("First,5,2,1\n")
 
 
 @pytest.mark.parametrize("offset", [-1, 0, 1])

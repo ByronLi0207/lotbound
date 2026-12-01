@@ -1,6 +1,7 @@
 """Command-line workflows for offline inspection reports and certificates."""
 
 import argparse
+import json
 import os
 import re
 from contextlib import ExitStack
@@ -11,10 +12,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Optional, Sequence
 
-from .core import DEFAULT_ALPHA, AuditResult, Stratum, audit, validate_comparison_plans, validate_tolerance
+from .core import (
+    DEFAULT_ALPHA, AuditResult, Stratum, audit, validate_comparison_plans, validate_tolerance, worst_case,
+)
 from .display import nominal_percent, percent, risk_relation
-from .exchange import certificate_text, read_certificate, read_plan, read_plan_file
-from .report import render_report
+from .exchange import (
+    _CERTIFICATE_BYTES, certificate_text, read_certificate, read_design_file, read_plan, read_plan_file,
+)
+from .report import render_report, validate_plan_label
 
 
 def _decimal_alpha(value: str) -> Fraction:
@@ -32,21 +37,29 @@ def _tolerance_count(value: str) -> int:
 def _verification_alpha(value: str) -> Fraction:
     if "/" not in value:
         return _decimal_alpha(value)
-    if re.fullmatch(r"[0-9]{1,18}/[0-9]{1,18}", value):
-        numerator, denominator = map(int, value.split("/"))
+    base = None
+    if len(value) <= _CERTIFICATE_BYTES:
+        if re.fullmatch(r"[0-9]{1,309}/[0-9]{1,309}", value):
+            base = 10
+        elif re.fullmatch(r"0[xX][0-9a-fA-F]+/0[xX][0-9a-fA-F]+", value):
+            base = 16
+    if base is not None:
+        numerator, denominator = (int(component, base) for component in value.split("/"))
         if 0 < numerator < denominator:
             return Fraction(numerator, denominator)
     raise argparse.ArgumentTypeError(
-        "Use a fraction between 0 and 1 with up to 18 digits per component."
+        "Use a fraction between 0 and 1 with decimal or 0x hexadecimal integer components."
     )
 
 
-def _risk_label(value: Fraction) -> str:
+def _exact_fraction(value: Fraction) -> str:
     if value.denominator.bit_length() <= 1024:
-        exact = str(value)
-    else:
-        exact = f"{value.numerator:#x}/{value.denominator:#x}"
-    return f"{nominal_percent(value)} (exactly {exact})"
+        return str(value)
+    return f"{value.numerator:#x}/{value.denominator:#x}"
+
+
+def _risk_label(value: Fraction) -> str:
+    return f"{nominal_percent(value)} (exactly {_exact_fraction(value)})"
 
 
 def _same_file(left: Path, right: Path) -> bool:
@@ -115,6 +128,50 @@ def _write_outputs(
             written.append(path)
 
 
+def _print_tolerance_decision(upper: int, tolerance: int) -> None:
+    within_limit = upper <= tolerance
+    relation = "<=" if within_limit else ">"
+    decision = "supported" if within_limit else "insufficient evidence"
+    print(f"Tolerance decision: {decision} (upper bound {upper:,} {relation} {tolerance:,}).")
+
+
+def _summary_json(result: AuditResult, tolerance: Optional[int]) -> dict:
+    excluded = result.first_excluded
+    return {
+        "population": sum(item.population for item in result.strata),
+        "sample": sum(item.sample for item in result.strata),
+        "observed_exceptions": 0,
+        "alpha": _exact_fraction(result.alpha),
+        "upper_bound": result.upper.total,
+        "upper_miss_probability": _exact_fraction(result.upper.probability),
+        "first_excluded": excluded.total if excluded is not None else None,
+        "first_excluded_miss_probability": (
+            _exact_fraction(excluded.probability) if excluded is not None else None
+        ),
+        "tolerance_count": tolerance,
+        "tolerance_met": result.upper.total <= tolerance if tolerance is not None else None,
+    }
+
+
+def _assess_file(args: argparse.Namespace) -> None:
+    design = read_design_file(args.design)
+    population = sum(item.population for item in design)
+    sample = sum(item.sample for item in design)
+    tolerance = args.tolerance_count
+    validate_tolerance(tolerance, population)
+    print(f"Population: {population:,} | Planned sample: {sample:,} | Tolerance: {tolerance:,}")
+    print(f"Risk threshold (alpha): {_risk_label(args.alpha)}.")
+    if tolerance == population:
+        print("No unacceptable total exists because the tolerance is the full lot size.")
+        return
+    threshold = tolerance + 1
+    risk = worst_case(design, threshold).probability
+    print(f"First unacceptable count: {threshold:,}.")
+    print(f"Maximum miss probability: {_risk_label(risk)}.")
+    outcome = "supports tolerance" if risk <= args.alpha else "insufficient evidence"
+    print(f"If the inspection finds zero exceptions: {outcome}.")
+
+
 def _summary(result: AuditResult, tolerance: Optional[int] = None) -> None:
     population = sum(item.population for item in result.strata)
     sample = sum(item.sample for item in result.strata)
@@ -137,10 +194,7 @@ def _summary(result: AuditResult, tolerance: Optional[int] = None) -> None:
     print(f"Across repeated samples under the design, coverage is at least {confidence} "
           "when any finding gives the full-lot bound.")
     if tolerance is not None:
-        within_limit = upper.total <= tolerance
-        relation = "<=" if within_limit else ">"
-        decision = "supported" if within_limit else "insufficient evidence"
-        print(f"Tolerance decision: {decision} (upper bound {upper.total:,} {relation} {tolerance:,}).")
+        _print_tolerance_decision(upper.total, tolerance)
 
 
 def _audit_file(args: argparse.Namespace) -> None:
@@ -155,10 +209,19 @@ def _audit_file(args: argparse.Namespace) -> None:
     if args.report:
         outputs.append((args.report, render_report(result, tolerance=tolerance)))
     _write_outputs(outputs, protected=(args.plan,))
-    _summary(result, tolerance)
+    if args.json_output:
+        print(json.dumps(_summary_json(result, tolerance)))
+    else:
+        _summary(result, tolerance)
 
 
 def _compare_files(args: argparse.Namespace) -> None:
+    primary_label = (
+        "Primary" if args.primary_label is None else validate_plan_label(args.primary_label)
+    )
+    comparison_label = (
+        "Comparison" if args.comparison_label is None else validate_plan_label(args.comparison_label)
+    )
     primary_plan = read_plan_file(args.primary)
     comparison_plan = read_plan_file(args.comparison)
     validate_comparison_plans(primary_plan, comparison_plan)
@@ -168,15 +231,22 @@ def _compare_files(args: argparse.Namespace) -> None:
     primary = audit(primary_plan, args.alpha)
     comparison = audit(comparison_plan, args.alpha)
     if args.report:
-        _write_outputs(
-            [(args.report, render_report(primary, comparison=comparison, tolerance=tolerance))],
-            protected=(args.primary, args.comparison),
+        report = render_report(
+            primary, comparison=comparison, tolerance=tolerance,
+            primary_label=args.primary_label, comparison_label=args.comparison_label,
         )
-    print("Primary sample allocation")
-    _summary(primary, tolerance)
-    print()
-    print("Comparison sample allocation")
-    _summary(comparison, tolerance)
+        _write_outputs([(args.report, report)], protected=(args.primary, args.comparison))
+    if args.json_output:
+        print(json.dumps({
+            "primary": {"label": primary_label, **_summary_json(primary, tolerance)},
+            "comparison": {"label": comparison_label, **_summary_json(comparison, tolerance)},
+        }))
+    else:
+        print(f"{primary_label} sample allocation")
+        _summary(primary, tolerance)
+        print()
+        print(f"{comparison_label} sample allocation")
+        _summary(comparison, tolerance)
 
 
 def _verify_file(args: argparse.Namespace) -> None:
@@ -186,10 +256,15 @@ def _verify_file(args: argparse.Namespace) -> None:
                          f"differs from expected alpha {_risk_label(args.alpha)}.")
     if args.plan and result.strata != read_plan_file(args.plan):
         raise ValueError("Certificate strata differ from the supplied plan.")
+    tolerance = args.tolerance_count
+    if tolerance is not None:
+        validate_tolerance(tolerance, sum(item.population for item in result.strata))
     print(f"Verified certificate: upper bound {result.upper.total:,}.")
     print(f"Risk threshold (alpha): {_risk_label(result.alpha)}.")
     if args.plan:
         print("Certificate strata match the supplied plan.")
+    if tolerance is not None:
+        _print_tolerance_decision(result.upper.total, tolerance)
 
 
 def _demo(args: argparse.Namespace) -> None:
@@ -224,6 +299,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         prog="lotbound", description="Compute exact finite-lot bounds after zero findings."
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    plan = commands.add_parser("assess", help="Assess a sample design before inspection.")
+    plan.add_argument("design", type=Path)
+    plan.add_argument("--alpha", type=_decimal_alpha, default=DEFAULT_ALPHA,
+                      help="risk threshold as an exact decimal (default: 0.05)")
+    plan.set_defaults(handler=_assess_file)
     run = commands.add_parser("audit", help="Compute a bound from a zero-exception CSV plan.")
     run.add_argument("plan", type=Path)
     run.add_argument("--alpha", type=_decimal_alpha, default=DEFAULT_ALPHA,
@@ -237,16 +317,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     compare.add_argument("--alpha", type=_decimal_alpha, default=DEFAULT_ALPHA,
                          help="shared risk threshold as an exact decimal (default: 0.05)")
     compare.add_argument("--report", type=Path, help="write a self-contained comparison report")
+    compare.add_argument("--primary-label", help="display label for the first plan")
+    compare.add_argument("--comparison-label", help="display label for the second plan")
     compare.set_defaults(handler=_compare_files)
     for command in (run, compare):
-        command.add_argument("--tolerance-count", type=_tolerance_count,
-                             help="preset maximum acceptable number of exceptions in the lot")
+        command.add_argument("--json", action="store_true", dest="json_output",
+                             help="write a machine-readable summary to stdout")
     check = commands.add_parser("verify", help="Validate an exact JSON certificate.")
     check.add_argument("certificate", type=Path)
     check.add_argument("--plan", type=Path, help="verify that the certificate matches this CSV")
     check.add_argument("--alpha", type=_verification_alpha,
                        help="expected exact risk threshold, as a decimal or fraction")
     check.set_defaults(handler=_verify_file)
+    for command in (plan, run, compare, check):
+        command.add_argument("--tolerance-count", type=_tolerance_count, required=command is plan,
+                             help="preset maximum acceptable number of exceptions in the lot")
     sample = commands.add_parser("demo", help="Reproduce the bundled warehouse example.")
     sample.add_argument("--output", type=Path, default=Path("build"), help="output directory")
     sample.set_defaults(handler=_demo)

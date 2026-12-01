@@ -165,4 +165,5 @@ jobs:
           export PLAYWRIGHT_BROWSERS_PATH="$PWD/build/playwright-browsers"
           build/playwright/node_modules/.bin/playwright install --with-deps --only-shell chromium
           uv run --locked --no-dev lotbound demo --output build
-          node scripts/capture_report.mjs build/report.html build/report-captures
+          uv run --locked --no-dev python scripts/profile_io.py --comparison-report build/stress-report.html
+          node scripts/capture_report.mjs build/report.html build/report-captures build/stress-report.html
