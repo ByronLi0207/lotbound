@@ -43,12 +43,24 @@ class AuditResult:
     first_excluded: Optional[Witness]
 
 
+_COMPARISON_ERROR = "Comparison requires the same strata, populations and confidence."
+
+
+def validate_comparison_plans(
+    primary: Iterable[Stratum], comparison: Iterable[Stratum]
+) -> None:
+    """Require both plans to describe the same named population."""
+    primary_population = {stratum.name: stratum.population for stratum in primary}
+    comparison_population = {stratum.name: stratum.population for stratum in comparison}
+    if primary_population != comparison_population:
+        raise ValueError(_COMPARISON_ERROR)
+
+
 def validate_comparison(primary: AuditResult, comparison: AuditResult) -> None:
-    """Require matching named strata, population sizes, and risk thresholds."""
-    primary_population = {stratum.name: stratum.population for stratum in primary.strata}
-    comparison_population = {stratum.name: stratum.population for stratum in comparison.strata}
-    if primary_population != comparison_population or primary.alpha != comparison.alpha:
-        raise ValueError("Comparison requires the same strata, populations and confidence.")
+    """Require matching populations and risk thresholds for computed results."""
+    validate_comparison_plans(primary.strata, comparison.strata)
+    if primary.alpha != comparison.alpha:
+        raise ValueError(_COMPARISON_ERROR)
 
 
 class _StrataValidationError(ValueError):

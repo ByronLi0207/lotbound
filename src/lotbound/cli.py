@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Optional, Sequence
 
-from .core import DEFAULT_ALPHA, AuditResult, audit, validate_comparison
+from .core import DEFAULT_ALPHA, AuditResult, Stratum, audit, validate_comparison_plans
 from .display import nominal_percent, percent, risk_relation
 from .exchange import certificate_text, read_certificate, read_plan, read_plan_file
 from .report import render_report
@@ -77,21 +77,25 @@ def _write_outputs(
     with ExitStack() as stack:
         staging_directories = {}
         for path, text in outputs:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            parent = path.parent.stat()
-            key = (parent.st_dev, parent.st_ino)
-            if key not in staging_directories:
-                staging_directories[key] = Path(
-                    stack.enter_context(TemporaryDirectory(prefix=".lotbound-", dir=path.parent))
-                )
-            # Use the destination spellings on the same filesystem. Exclusive
-            # creation catches collisions even when neither target exists yet.
-            temporary = staging_directories[key] / path.name
             try:
-                with open(temporary, "x", encoding="utf-8", newline="\n", opener=_open_private) as file:
-                    file.write(text)
-            except FileExistsError as error:
-                raise ValueError("Output destinations must use distinct names on this filesystem.") from error
+                path.parent.mkdir(parents=True, exist_ok=True)
+                parent = path.parent.stat()
+                key = (parent.st_dev, parent.st_ino)
+                if key not in staging_directories:
+                    staging_directories[key] = Path(
+                        stack.enter_context(TemporaryDirectory(prefix=".lotbound-", dir=path.parent))
+                    )
+                # Use the destination spellings on the same filesystem. Exclusive
+                # creation catches collisions even when neither target exists yet.
+                temporary = staging_directories[key] / path.name
+                try:
+                    with open(temporary, "x", encoding="utf-8", newline="\n", opener=_open_private) as file:
+                        file.write(text)
+                except FileExistsError as error:
+                    raise ValueError("Output destinations must use distinct names on this filesystem.") from error
+            except OSError as error:
+                detail = error.strerror or str(error)
+                raise OSError(f"Could not stage {path}: {detail}.") from error
             staged.append((path, temporary))
 
         _check_output_paths(paths, protected)
@@ -112,7 +116,7 @@ def _summary(result: AuditResult) -> None:
     upper = result.upper
     print(f"Population: {population:,} | Inspected: {sample:,} | Observed exceptions: 0")
     print(f"Upper bound: {upper.total:,} ({percent(Fraction(upper.total, population))})"
-          f" at {confidence} confidence")
+          f" at {confidence} nominal confidence")
     upper_risk = percent(upper.probability, approximate_prefix="about ")
     print(f"At upper bound: worst-case miss probability {upper_risk}, "
           f"{risk_relation(upper.probability, result.alpha)}.")
@@ -124,6 +128,8 @@ def _summary(result: AuditResult) -> None:
         print(f"First excluded total: {excluded.total:,} "
               f"(worst-case miss probability {excluded_risk}, "
               f"{risk_relation(excluded.probability, result.alpha)})")
+    print(f"Across repeated samples under the design, coverage is at least {confidence} "
+          "when any finding gives the full-lot bound.")
 
 
 def _audit_file(args: argparse.Namespace) -> None:
@@ -138,15 +144,16 @@ def _audit_file(args: argparse.Namespace) -> None:
 
 
 def _compare_files(args: argparse.Namespace) -> None:
-    primary = audit(read_plan_file(args.primary), args.alpha)
-    comparison = audit(read_plan_file(args.comparison), args.alpha)
+    primary_plan = read_plan_file(args.primary)
+    comparison_plan = read_plan_file(args.comparison)
+    validate_comparison_plans(primary_plan, comparison_plan)
+    primary = audit(primary_plan, args.alpha)
+    comparison = audit(comparison_plan, args.alpha)
     if args.report:
         _write_outputs(
             [(args.report, render_report(primary, comparison=comparison))],
             protected=(args.primary, args.comparison),
         )
-    else:
-        validate_comparison(primary, comparison)
     print("Primary sample allocation")
     _summary(primary)
     print()
@@ -173,8 +180,15 @@ def _demo(args: argparse.Namespace) -> None:
         uneven = audit(read_plan(source))
     with data.joinpath("warehouse-balanced.csv").open("r", encoding="utf-8", newline="") as source:
         balanced = audit(read_plan(source))
+    population = sum(item.population for item in uneven.strata)
+    inspected = sum(item.sample for item in uneven.strata)
+    reference = audit([Stratum("Whole lot", population, inspected)], uneven.alpha)
+    tolerance = population * 2 // 100
+    report = render_report(
+        uneven, comparison=balanced, synthetic=True, tolerance=tolerance, reference=reference
+    )
     _write_outputs([
-        (args.output / "report.html", render_report(uneven, comparison=balanced, synthetic=True)),
+        (args.output / "report.html", report),
         (args.output / "uneven.json", certificate_text(uneven)),
         (args.output / "balanced.json", certificate_text(balanced)),
     ])

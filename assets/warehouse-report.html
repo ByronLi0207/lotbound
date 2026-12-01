@@ -40,7 +40,7 @@ h1, h2, p, dl, dd { margin: 0; }
 h1 { font-size: clamp(28px, 4.5vw, 49px); font-weight: 740; letter-spacing: -.053em; line-height: 1.12; }
 .intro p { margin-top: 7px; font-size: 15px; color: var(--muted); line-height: 1.45; }
 .intro strong { color: var(--ink); }
-.bounds, .details { display: grid; gap: 14px; }
+.bounds, .details, .supplemental { display: grid; gap: 14px; }
 .bounds.compared { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .card { min-width: 0; border-radius: 14px; padding: 19px 22px 16px; border: 1px solid var(--line); }
 .card.observed {
@@ -106,6 +106,14 @@ h1 { font-size: clamp(28px, 4.5vw, 49px); font-weight: 740; letter-spacing: -.05
 .module { min-width: 0; padding: 17px 17px 15px; border: 1px solid var(--line); border-radius: 13px; background: var(--panel); }
 .module-title { align-items: flex-start; justify-content: space-between; gap: 6px 14px; flex-wrap: wrap; }
 .module h2 { font-size: 17px; font-weight: 730; letter-spacing: -.025em; }
+.supplemental { margin-top: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); }
+.decision-results { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 9px; font-size: 12px; }
+.decision-results dt { color: var(--muted); }
+.decision-results dd, .reference strong { font-weight: 730; }
+.reference { margin-top: 5px; font-size: 13px; }
+.reference-details { margin-top: 6px; font-size: 12px; }
+.reference-details summary { width: fit-content; cursor: pointer; color: #0b604e; }
+.reference-details pre { margin: 5px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .legend { gap: 12px; flex-wrap: wrap; min-height: 24px; color: var(--muted); font-size: 12px; }
 .swatch { display: inline-block; width: 9px; height: 9px; margin-right: 5px; border-radius: 2px; }
 .swatch.observed, .fill.observed { background-color: var(--observed); }
@@ -126,21 +134,22 @@ h1 { font-size: clamp(28px, 4.5vw, 49px); font-weight: 740; letter-spacing: -.05
 .track { height: 7px; border-radius: 2px; background: #e9ede4; }
 .fill { display: block; height: 100%; border-radius: inherit; }
 .series-value { color: var(--muted); font-size: 11px; text-align: right; line-height: 1.2; }
-.table-wrap { overflow-x: auto; margin: 5px 0 0; }
-.table-wrap:focus-visible { outline: 2px solid #146958; outline-offset: 2px; }
-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-th, td { padding: 7px; text-align: right; border-bottom: 1px solid #e9ece3; }
+.audit-tables {
+  display: grid;
+  align-items: start;
+  gap: 12px 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  margin-top: 8px;
+}
+table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12px; }
+.plan-caption { padding: 5px 6px; border-radius: 5px; text-align: left; background: #eef2e7; font-weight: 730; }
+th, td { padding: 6px 3px; text-align: right; border-bottom: 1px solid #e9ece3; }
 th[scope="row"], .stratum-header { text-align: left; padding-left: 0; }
 th:last-child, td:last-child { padding-right: 0; }
-thead th { font-size: 11px; font-weight: 750; color: var(--muted); white-space: nowrap; }
-thead th[rowspan] { vertical-align: bottom; }
-thead .plan-order { padding: 4px 0 0; text-align: center; border-bottom: 0; }
-thead .paired-columns th { padding-top: 2px; }
-tbody th { overflow-wrap: anywhere; min-width: 84px; font-weight: 640; }
+thead th { font-size: 11px; font-weight: 750; color: var(--muted); overflow-wrap: anywhere; }
+.stratum-header { width: 28%; }
+tbody th { overflow-wrap: anywhere; font-weight: 640; }
 td, tfoot th { white-space: nowrap; }
-td .data-observed { color: #0b604e; }
-td .data-comparison { color: #89441f; }
-td .divider { color: #647269; }
 tfoot th, tfoot td { border-bottom: 0; font-weight: 740; }
 .fine-print { margin-top: 6px; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .methods {
@@ -155,8 +164,8 @@ tfoot th, tfoot td { border-bottom: 0; font-weight: 740; }
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.methods h2 { display: inline; font-size: inherit; font-weight: 750; color: var(--ink); }
-.methods p { display: inline; margin-left: 5px; }
+.methods h2 { font-size: inherit; font-weight: 750; color: var(--ink); }
+.methods p { margin-top: 5px; }
 .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0;
   margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0);
@@ -174,6 +183,9 @@ tfoot th, tfoot td { border-bottom: 0; font-weight: 740; }
   .module { padding: 14px; }
   .chart-row { grid-template-columns: minmax(75px, 1fr) minmax(0, 2fr); }
 }
+@media (max-width: 360px) {
+  table { font-size: 11px; }
+}
 @media print {
   :root { background: white; }
   main { width: 100%; padding: 0; }
@@ -188,11 +200,11 @@ tfoot th, tfoot td { border-bottom: 0; font-weight: 740; }
         <span class="emblem" aria-hidden="true"><span></span><span></span><span></span></span>
         LotBound
       </div>
-      <p class="badge">95% confidence</p>
+      <p class="badge">95% nominal confidence</p>
     </header>
     <div class="intro">
       <h1>How many exceptions could remain?</h1>
-      <p><strong>Synthetic warehouse data.</strong> Exact one-sided confidence bounds for two sampling plans on the same population, shown for the zero-detection outcome under each plan.</p>
+      <p><strong>Synthetic warehouse data.</strong> Exact upper bounds for two plans on the same lot, each conditional on zero detected exceptions.</p>
     </div>
     <section class="bounds compared" aria-label="Audit upper bounds">
       <article class="card observed">
@@ -240,6 +252,23 @@ tfoot th, tfoot td { border-bottom: 0; font-weight: 740; }
         </div>
       </article>
     </section>
+    <div class="supplemental">
+      <section class="module" aria-labelledby="tolerance-heading">
+        <h2 id="tolerance-heading">2% exception tolerance</h2>
+        <p class="fine-print">At most 200 exceptions in the lot.</p>
+        <dl class="decision-results"><div><dt>Uneven</dt><dd>Bound exceeds tolerance</dd></div><div><dt>Proportional</dt><dd>Bound is within tolerance</dd></div></dl>
+      </section>
+      <section class="module" aria-labelledby="reference-heading">
+        <h2 id="reference-heading">Simple random sample reference</h2>
+        <p class="reference">Upper bound <strong>147 exceptions</strong> (1.47%)</p>
+        <p class="fine-print">10,000 units · 200 inspected · 0 findings ·
+          Risk threshold 5%</p>
+        <details class="reference-details">
+          <summary>Reference CSV</summary>
+          <pre><code>stratum,population,sample,exceptions
+Whole lot,10000,200,0</code></pre>
+        </details>
+      </section></div>
     <div class="details">
       <section class="module" aria-labelledby="coverage-heading">
         <div class="module-title">
@@ -315,39 +344,51 @@ tfoot th, tfoot td { border-bottom: 0; font-weight: 740; }
       </section>
       <section class="module" aria-labelledby="detail-heading">
         <h2 id="detail-heading">Audit detail</h2>
-        <div class="table-wrap" role="region" aria-label="Audit detail table" tabindex="0">
+        <div class="audit-tables">
           <table aria-describedby="table-note">
-            <caption class="sr-only">Population, inspected count, and exception placement at the upper bound</caption>
-            <colgroup span="2"></colgroup>
-            <colgroup span="2"></colgroup>
+            <caption class="plan-caption">Uneven</caption>
             <thead>
-              <tr><th class="stratum-header" scope="col" rowspan="2">Stratum</th>
-                <th scope="col" rowspan="2">Units</th>
-                <th class="plan-order" scope="colgroup" colspan="2">Uneven / Proportional</th></tr>
-              <tr class="paired-columns"><th scope="col">Inspected</th><th scope="col">At bound</th></tr>
+              <tr><th class="stratum-header" scope="col">Stratum</th><th scope="col">Units</th>
+                <th scope="col">Inspected</th><th scope="col">At bound</th></tr>
             </thead>
-            <tbody>
-              <tr><th scope="row"><bdi>Receiving</bdi></th><td>4,000</td><td><span class="data-observed">120</span><span class="divider"> / </span><span class="data-comparison">80</span></td><td><span class="data-observed">0</span><span class="divider"> / </span><span class="data-comparison">59</span></td></tr>
-<tr><th scope="row"><bdi>Reserve</bdi></th><td>3,000</td><td><span class="data-observed">60</span><span class="divider"> / </span><span class="data-comparison">60</span></td><td><span class="data-observed">0</span><span class="divider"> / </span><span class="data-comparison">44</span></td></tr>
-<tr><th scope="row"><bdi>Pick faces</bdi></th><td>2,000</td><td><span class="data-observed">18</span><span class="divider"> / </span><span class="data-comparison">40</span></td><td><span class="data-observed">0</span><span class="divider"> / </span><span class="data-comparison">29</span></td></tr>
-<tr><th scope="row"><bdi>Returns</bdi></th><td>1,000</td><td><span class="data-observed">2</span><span class="divider"> / </span><span class="data-comparison">20</span></td><td><span class="data-observed">776</span><span class="divider"> / </span><span class="data-comparison">15</span></td></tr>
-            </tbody>
+            <tbody><tr><th scope="row"><bdi>Receiving</bdi></th><td>4,000</td><td>120</td><td>0</td></tr>
+<tr><th scope="row"><bdi>Reserve</bdi></th><td>3,000</td><td>60</td><td>0</td></tr>
+<tr><th scope="row"><bdi>Pick faces</bdi></th><td>2,000</td><td>18</td><td>0</td></tr>
+<tr><th scope="row"><bdi>Returns</bdi></th><td>1,000</td><td>2</td><td>776</td></tr></tbody>
             <tfoot>
               <tr><th scope="row">Total</th><td>10,000</td>
-                <td><span class="data-observed">200</span><span class="divider"> / </span><span class="data-comparison">200</span></td>
-                <td><span class="data-observed">776</span><span class="divider"> / </span><span class="data-comparison">147</span></td></tr>
+                <td>200</td><td>776</td></tr>
             </tfoot>
           </table>
-        </div>
-        <p class="fine-print" id="table-note">At bound shows a hypothetical placement of exceptions that yields the maximum miss probability.</p>
+          <table aria-describedby="table-note">
+            <caption class="plan-caption">Proportional</caption>
+            <thead>
+              <tr><th class="stratum-header" scope="col">Stratum</th><th scope="col">Units</th>
+                <th scope="col">Inspected</th><th scope="col">At bound</th></tr>
+            </thead>
+            <tbody><tr><th scope="row"><bdi>Receiving</bdi></th><td>4,000</td><td>80</td><td>59</td></tr>
+<tr><th scope="row"><bdi>Reserve</bdi></th><td>3,000</td><td>60</td><td>44</td></tr>
+<tr><th scope="row"><bdi>Pick faces</bdi></th><td>2,000</td><td>40</td><td>29</td></tr>
+<tr><th scope="row"><bdi>Returns</bdi></th><td>1,000</td><td>20</td><td>15</td></tr></tbody>
+            <tfoot>
+              <tr><th scope="row">Total</th><td>10,000</td>
+                <td>200</td><td>147</td></tr>
+            </tfoot>
+          </table></div>
+        <p class="fine-print" id="table-note">At bound shows a hypothetical placement of exceptions
+          that yields the maximum miss probability. CSV row order can determine which tied placement
+          is shown. All tied placements give the same bound and miss probability.</p>
       </section>
     </div>
     <section class="methods" aria-labelledby="methods-heading">
-      <h2 id="methods-heading">Assumptions</h2>
-      <p>Each stratum is sampled independently and uniformly without replacement at a fixed sample size.
-      The inspection detects every exception among sampled units. The bound applies to this
-      fixed population and these sampling plans. The miss probability is the chance of finding zero
-      exceptions. Endpoint decisions compare exact probabilities with the risk threshold.</p>
+      <h2 id="methods-heading">Design and coverage</h2>
+      <p>Use a complete sampling frame with mutually exclusive strata. Draw a fixed-size simple
+        random sample without replacement in each stratum, independently across strata.
+        Confirm the sampling design and classification accuracy separately.</p>
+      <p>Repeated-sample coverage is at least the nominal confidence level under this design
+        if the rule uses the full lot size as the upper bound when any exception is found.
+        The miss probability is the chance of finding zero exceptions. Endpoint decisions
+        compare exact probabilities with the risk threshold.</p>
     </section>
   </main>
 </body>

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Check comparison populations before either calculation and label confidence as nominal in the CLI and reports.
+- Explain complete sampling frames, the decision rule after zero findings, repeated-sample coverage, and tied placements.
+- Label each compared count with its plan, support narrow mobile screens, and show the tolerance decision and lot-wide reference in the demo.
+- Scan local branch and tag names and exercise the suite on Windows and output-path tests on macOS in CI.
+- Archive raw benchmark output from one immutable solver and script revision using the same Python version on both platforms.
+
 - Reject filesystem aliases between input plans and outputs, along with collisions between staged output names.
 - Report physical CSV line numbers for invalid strata and both source lines for duplicate names.
 - Verify expected risk thresholds as exact rational numbers and print the stored fraction.

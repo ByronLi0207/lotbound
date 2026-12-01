@@ -6,7 +6,7 @@ LotBound computes an exact finite-population upper bound after a stratified rand
 
 [Download the standalone HTML demo](assets/warehouse-report.html?raw=1) and open it in a browser.
 
-Both plans inspect **200 of 10,000** units in a synthetic warehouse. The 95% upper bound is **776** exceptions for the uneven plan and **147** for the proportional plan. Under the uneven plan, placing all 776 exceptions in Returns has about a **5.000200%** chance of producing zero findings. With 777 exceptions, even the most favorable placement misses them all less than 5% of the time.
+Both plans inspect **200 of 10,000** units in a synthetic warehouse. After zero findings in each plan, the upper bounds at 95% nominal confidence are **776** exceptions for the uneven plan and **147** for the proportional plan. Under the uneven plan, placing all 776 exceptions in Returns has about a **5.000200%** chance of producing zero findings. With 777 exceptions, even the most favorable placement misses them all less than 5% of the time.
 
 | Sampling allocation | Upper count | First excluded count | Worst-case miss chance at first excluded count (rounded) |
 | --- | ---: | ---: | ---: |
@@ -47,7 +47,7 @@ The contributor guide includes the full Linux CI and release checks. [Contributi
 
 ### Install from a wheel
 
-Build the wheel from a checkout and install it in a separate environment. The wheel has no runtime dependencies.
+Build the wheel from a checkout and install it in a separate environment. If you already have the verified wheel, start with the environment and installation commands and point them to your copy. The wheel has no runtime dependencies.
 
 ```sh
 uv build --wheel --no-sources --out-dir build/wheel
@@ -61,6 +61,10 @@ On Windows, the virtual environment executables are `build/demo-venv/Scripts/pyt
 The installed demo prints upper bounds of **776** and **147** and saves the report and certificates in `build/installed-demo`.
 
 ## Use your own inspection
+
+1. Before inspecting, set the maximum acceptable exception count `T` and the risk threshold `alpha`.
+2. Use a complete sampling frame in which every unit in the lot belongs to exactly one stratum. Include unsampled strata. Establish uniform random selection without replacement independently within each stratum and verify that inspection classifies each sampled unit correctly. The CSV records stratum names and counts, so the sampling and classification checks occur separately.
+3. After zero findings, compare the inclusive upper bound with `T`. If `upper <= T`, the result supports the tolerance at the stated nominal confidence level under that design. If `upper > T`, the zero findings are insufficient to establish the tolerance.
 
 Prepare a UTF-8 CSV up to 128 KiB with one row per stratum. Use the exact header and column order shown below. LotBound trims leading and trailing whitespace from stratum names before checking uniqueness. Enter zero in the `exceptions` column after a zero-finding inspection. Set `sample` to zero for an unsampled stratum and include it in the population.
 
@@ -82,7 +86,7 @@ This example prints an upper count of **4** and a first excluded count of **5**.
 
 ### Compare two plans
 
-Pass two zero-finding CSVs with the same stratum names and population sizes. Sample sizes and row order can differ. The command prints each sample budget and its bound at a shared risk threshold. Add `--report` for a side-by-side report.
+Pass two zero-finding CSVs with the same stratum names and population sizes. Sample sizes and row order can differ. The command prints each sample budget and its bound at a shared risk threshold, conditional on the zero-finding outcome under each plan. Add `--report` for a side-by-side report.
 
 ```sh
 uv run --no-dev lotbound compare src/lotbound/data/warehouse-uneven.csv \
@@ -107,11 +111,11 @@ assert verify(result)
 
 ## Assumptions and limits
 
-- Each stratum is a known finite set. Its sample is fixed in size, drawn uniformly without replacement and independently of the other strata. Each inspected unit is classified correctly as conforming or exceptional.
-- The result is a one-sided frequentist confidence bound for the total number of exceptional units across the strata. The upper endpoint is inclusive. A total is excluded when its maximum miss probability is at most `alpha`.
+- The strata cover the whole lot without overlaps. Each stratum's sample is fixed in size, drawn uniformly without replacement and independently of the other strata. Each inspected unit is classified correctly as conforming or exceptional.
+- The result is a one-sided frequentist confidence bound for the total number of exceptional units across the strata. The upper endpoint is inclusive. A total is excluded when its maximum miss probability is at most `alpha`. Across repeated samples under the design, the procedure covers the true count at least `1 - alpha` of the time when any finding yields the full-lot bound.
 - The model covers a single inspection with zero observed exceptions. Positive findings, sequential stopping, unequal selection probabilities within a stratum, measurement error, and weighted severities require different methods.
 - Inputs support 1 to 128 strata and up to 1,000,000 units in total. Use unique, printable stratum names of up to 64 characters. The CLI takes `alpha` as a decimal with up to 12 places. Large arbitrary-total API queries can require large exact integers.
-- The report gives a hypothetical allocation consistent with the evidence at the upper bound. Nominal confidence is exact for CLI decimal thresholds. Miss probabilities are rounded for display, and endpoint labels show their exact relation to alpha. The certificate contains the exact fractions.
+- The report gives a hypothetical allocation that attains the maximum miss probability. With tied optimal placements, the CSV row order can change the placement shown while the bound and maximum miss probability stay the same. Nominal confidence is exact for CLI decimal thresholds. Miss probabilities are rounded for display, and endpoint labels show their exact relation to alpha. The certificate contains the exact fractions.
 
 ## Method and validation
 

@@ -1,0 +1,21 @@
+CPython 3.12.13 on Darwin arm64
+CPU Apple M4 Pro
+Git revision 58fc8ccb5a34c974f2750e09323d212d2ac201d0
+
+Million-unit sparse audit
+  4 strata of 250,000 with samples of 25, 50, 75 and 100. Alpha = 1/20.
+  Individual wall times (s) 0.000993, 0.000836, 0.000873, 0.000829, 0.000824.
+  Median wall time 0.000836 s over 5 runs.
+  Upper count 28,230. First excluded 28,231.
+
+Many-stratum dense audit
+  125 strata of 8,000 with 4,000 sampled per stratum. Alpha = 1/20.
+  Individual wall times (s) 0.012589, 0.012747, 0.012774, 0.012847, 0.013010.
+  Median wall time 0.012774 s over 5 runs.
+  Upper count 4. First excluded 5.
+
+Fixed-total worst-case query
+  1 stratum of 1,000,000 with 500,000 sampled. K = 100,000.
+  Individual wall times (s) 0.721903, 0.660346, 0.638697.
+  Median wall time 0.660346 s over 3 runs.
+  Exact probability uses a 137,849-bit numerator and 245,880-bit denominator.

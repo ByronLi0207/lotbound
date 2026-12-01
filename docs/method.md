@@ -1,6 +1,6 @@
 # Exact upper bounds after zero findings
 
-Let stratum `i` contain `N_i` units, with a fixed sample of `n_i` drawn without replacement and an unknown number `k_i` of exceptions. Samples are independent across strata.
+Let stratum `i` contain `N_i` units, with a fixed sample of `n_i` drawn without replacement and an unknown number `k_i` of exceptions. The strata form a complete partition of the lot, and samples are independent across strata.
 
 For a given allocation `k`, the chance of missing all exceptions is
 
@@ -59,24 +59,13 @@ PYTHONPATH=src python3 scripts/benchmark.py
 
 The script prints its CPU identifier, Git revision when available, each wall time, and the median. The two audits each run five times at `alpha = 0.05`. The fixed-total query runs three times. Every case has one million population units.
 
-These runs used the calculation code at `9bdf99be6407` and the updated benchmark script. The Apple M4 Pro hosted both environments. The Ubuntu ARM64 guest reports CPU implementer `0x61` and part `0x000`.
+Both runs used CPython 3.12.13 and a clean checkout of `58fc8ccb5a34c974f2750e09323d212d2ac201d0`, which identifies the solver and the benchmark script together. The Apple M4 Pro hosted both environments. The Ubuntu ARM64 guest reports CPU implementer `0x61` and part `0x000`. The archived stdout records every measurement and the full revision. [Ubuntu output](benchmarks/ubuntu-arm64-python-3.12.13.txt), [macOS output](benchmarks/macos-arm64-python-3.12.13.txt).
 
-| Operation | Design | Ubuntu 24.04 ARM64, CPython 3.12.13 | macOS ARM64, CPython 3.9.6 |
+| Operation | Design | Ubuntu 24.04 ARM64 | macOS ARM64 |
 | --- | --- | ---: | ---: |
-| Audit, sparse | 4 strata, 250 sampled in total | 0.858 ms | 1.308 ms |
-| Audit, dense | 125 strata, 500,000 sampled in total | 12.662 ms | 20.274 ms |
-| Fixed-total query | 1 stratum, 500,000 sampled, 100,000 exceptions | 0.676 s | 8.353 s |
-
-<details>
-<summary>Individual wall times in seconds</summary>
-
-| Operation | Ubuntu | macOS |
-| --- | --- | --- |
-| Audit, sparse | 0.000943, 0.000858, 0.000834, 0.000885, 0.000816 | 0.001395, 0.001301, 0.001308, 0.001297, 0.001335 |
-| Audit, dense | 0.012644, 0.012509, 0.012877, 0.012662, 0.013496 | 0.020318, 0.020274, 0.020342, 0.019966, 0.020109 |
-| Fixed-total query | 0.635402, 0.676467, 0.757642 | 8.363699, 8.352696, 8.347971 |
-
-</details>
+| Audit, sparse | 4 strata, 250 sampled in total | 0.950 ms | 0.836 ms |
+| Audit, dense | 125 strata, 500,000 sampled in total | 12.749 ms | 12.774 ms |
+| Fixed-total query | 1 stratum, 500,000 sampled, 100,000 exceptions | 0.846 s | 0.660 s |
 
 The fixed-total query returns an exact probability with a 137,849-bit numerator and a 245,880-bit denominator. The audit can skip many large combinations with the risk-threshold bound described above. Query time depends on the allocation, the size of the exact integers, and the Python build.
 

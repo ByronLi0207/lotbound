@@ -43,7 +43,7 @@ h1, h2, p, dl, dd { margin: 0; }
 h1 { font-size: clamp(28px, 4.5vw, 49px); font-weight: 740; letter-spacing: -.053em; line-height: 1.12; }
 .intro p { margin-top: 7px; font-size: 15px; color: var(--muted); line-height: 1.45; }
 .intro strong { color: var(--ink); }
-.bounds, .details { display: grid; gap: 14px; }
+.bounds, .details, .supplemental { display: grid; gap: 14px; }
 .bounds.compared { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .card { min-width: 0; border-radius: 14px; padding: 19px 22px 16px; border: 1px solid var(--line); }
 .card.observed {
@@ -109,6 +109,14 @@ h1 { font-size: clamp(28px, 4.5vw, 49px); font-weight: 740; letter-spacing: -.05
 .module { min-width: 0; padding: 17px 17px 15px; border: 1px solid var(--line); border-radius: 13px; background: var(--panel); }
 .module-title { align-items: flex-start; justify-content: space-between; gap: 6px 14px; flex-wrap: wrap; }
 .module h2 { font-size: 17px; font-weight: 730; letter-spacing: -.025em; }
+.supplemental { margin-top: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); }
+.decision-results { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 9px; font-size: 12px; }
+.decision-results dt { color: var(--muted); }
+.decision-results dd, .reference strong { font-weight: 730; }
+.reference { margin-top: 5px; font-size: 13px; }
+.reference-details { margin-top: 6px; font-size: 12px; }
+.reference-details summary { width: fit-content; cursor: pointer; color: #0b604e; }
+.reference-details pre { margin: 5px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .legend { gap: 12px; flex-wrap: wrap; min-height: 24px; color: var(--muted); font-size: 12px; }
 .swatch { display: inline-block; width: 9px; height: 9px; margin-right: 5px; border-radius: 2px; }
 .swatch.observed, .fill.observed { background-color: var(--observed); }
@@ -129,21 +137,22 @@ h1 { font-size: clamp(28px, 4.5vw, 49px); font-weight: 740; letter-spacing: -.05
 .track { height: 7px; border-radius: 2px; background: #e9ede4; }
 .fill { display: block; height: 100%; border-radius: inherit; }
 .series-value { color: var(--muted); font-size: 11px; text-align: right; line-height: 1.2; }
-.table-wrap { overflow-x: auto; margin: 5px 0 0; }
-.table-wrap:focus-visible { outline: 2px solid #146958; outline-offset: 2px; }
-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-th, td { padding: 7px; text-align: right; border-bottom: 1px solid #e9ece3; }
+.audit-tables {
+  display: grid;
+  align-items: start;
+  gap: 12px 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  margin-top: 8px;
+}
+table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12px; }
+.plan-caption { padding: 5px 6px; border-radius: 5px; text-align: left; background: #eef2e7; font-weight: 730; }
+th, td { padding: 6px 3px; text-align: right; border-bottom: 1px solid #e9ece3; }
 th[scope="row"], .stratum-header { text-align: left; padding-left: 0; }
 th:last-child, td:last-child { padding-right: 0; }
-thead th { font-size: 11px; font-weight: 750; color: var(--muted); white-space: nowrap; }
-thead th[rowspan] { vertical-align: bottom; }
-thead .plan-order { padding: 4px 0 0; text-align: center; border-bottom: 0; }
-thead .paired-columns th { padding-top: 2px; }
-tbody th { overflow-wrap: anywhere; min-width: 84px; font-weight: 640; }
+thead th { font-size: 11px; font-weight: 750; color: var(--muted); overflow-wrap: anywhere; }
+.stratum-header { width: 28%; }
+tbody th { overflow-wrap: anywhere; font-weight: 640; }
 td, tfoot th { white-space: nowrap; }
-td .data-observed { color: #0b604e; }
-td .data-comparison { color: #89441f; }
-td .divider { color: #647269; }
 tfoot th, tfoot td { border-bottom: 0; font-weight: 740; }
 .fine-print { margin-top: 6px; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .methods {
@@ -158,8 +167,8 @@ tfoot th, tfoot td { border-bottom: 0; font-weight: 740; }
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.methods h2 { display: inline; font-size: inherit; font-weight: 750; color: var(--ink); }
-.methods p { display: inline; margin-left: 5px; }
+.methods h2 { font-size: inherit; font-weight: 750; color: var(--ink); }
+.methods p { margin-top: 5px; }
 .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0;
   margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0);
@@ -177,22 +186,15 @@ tfoot th, tfoot td { border-bottom: 0; font-weight: 740; }
   .module { padding: 14px; }
   .chart-row { grid-template-columns: minmax(75px, 1fr) minmax(0, 2fr); }
 }
+@media (max-width: 360px) {
+  table { font-size: 11px; }
+}
 @media print {
   :root { background: white; }
   main { width: 100%; padding: 0; }
   .card, .module, .methods { break-inside: avoid; print-color-adjust: exact; }
 }
 """
-
-
-def _quantity(observed: int, comparison: Optional[int]) -> str:
-    if comparison is None:
-        return f"{observed:,}"
-    return (
-        f'<span class="data-observed">{observed:,}</span>'
-        f'<span class="divider"> / </span>'
-        f'<span class="data-comparison">{comparison:,}</span>'
-    )
 
 
 def _endpoint_probability(probability: Fraction, alpha: Fraction) -> str:
@@ -258,10 +260,86 @@ def _coverage_bar(coverage: Fraction, max_coverage: Fraction, variant: str, labe
             </span>"""
 
 
-def render_report(
-    result: AuditResult, *, comparison: Optional[AuditResult] = None, synthetic: bool = False
+def _audit_table(label: Optional[str], rows: list[tuple[str, int, int, int]]) -> str:
+    caption = (
+        f'<caption class="plan-caption">{label}</caption>'
+        if label
+        else '<caption class="sr-only">Audit counts by stratum</caption>'
+    )
+    body_rows = "\n".join(
+        f'<tr><th scope="row"><bdi>{name}</bdi></th>'
+        f"<td>{population:,}</td><td>{sample:,}</td><td>{defects:,}</td></tr>"
+        for name, population, sample, defects in rows
+    )
+    population, sample, upper = (
+        sum(row[column] for row in rows) for column in (1, 2, 3)
+    )
+    return f"""
+          <table aria-describedby="table-note">
+            {caption}
+            <thead>
+              <tr><th class="stratum-header" scope="col">Stratum</th><th scope="col">Units</th>
+                <th scope="col">Inspected</th><th scope="col">At bound</th></tr>
+            </thead>
+            <tbody>{body_rows}</tbody>
+            <tfoot>
+              <tr><th scope="row">Total</th><td>{population:,}</td>
+                <td>{sample:,}</td><td>{upper:,}</td></tr>
+            </tfoot>
+          </table>"""
+
+
+def _tolerance_panel(
+    tolerance: int, population: int, plans: list[tuple[str, AuditResult]]
 ) -> str:
-    """Render an audit, with optional comparison and bundled synthetic demo labeling."""
+    if type(tolerance) is not int or not 0 <= tolerance <= population:
+        raise ValueError("Tolerance must be an integer count between zero and the lot size.")
+    rate = escape(nominal_percent(Fraction(tolerance, population)))
+    outcomes = "".join(
+        f"<div><dt>{label}</dt><dd>Bound "
+        f"{'is within' if result.upper.total <= tolerance else 'exceeds'} tolerance</dd></div>"
+        for label, result in plans
+    )
+    return f"""
+      <section class="module" aria-labelledby="tolerance-heading">
+        <h2 id="tolerance-heading">{rate} exception tolerance</h2>
+        <p class="fine-print">At most {tolerance:,} exceptions in the lot.</p>
+        <dl class="decision-results">{outcomes}</dl>
+      </section>"""
+
+
+def _reference_panel(reference: AuditResult, alpha: Fraction, population: int) -> str:
+    if (
+        len(reference.strata) != 1
+        or reference.strata[0].population != population
+        or reference.alpha != alpha
+    ):
+        raise ValueError("Reference requires one stratum spanning the lot and the same confidence.")
+    stratum = reference.strata[0]
+    rate = escape(percent(Fraction(reference.upper.total, population), places=2))
+    return f"""
+      <section class="module" aria-labelledby="reference-heading">
+        <h2 id="reference-heading">Simple random sample reference</h2>
+        <p class="reference">Upper bound <strong>{reference.upper.total:,} exceptions</strong> ({rate})</p>
+        <p class="fine-print">{population:,} units · {stratum.sample:,} inspected · 0 findings ·
+          Risk threshold {escape(nominal_percent(alpha))}</p>
+        <details class="reference-details">
+          <summary>Reference CSV</summary>
+          <pre><code>stratum,population,sample,exceptions
+Whole lot,{population},{stratum.sample},0</code></pre>
+        </details>
+      </section>"""
+
+
+def render_report(
+    result: AuditResult,
+    *,
+    comparison: Optional[AuditResult] = None,
+    synthetic: bool = False,
+    tolerance: Optional[int] = None,
+    reference: Optional[AuditResult] = None,
+) -> str:
+    """Render an audit, optional comparison, decision tolerance, and SRS reference."""
     compared = comparison is not None
     primary_label, comparison_label = (
         ("Uneven", "Proportional") if synthetic else ("Primary", "Comparison")
@@ -282,20 +360,18 @@ def render_report(
 
     coverage_rows = []
     table_rows = []
+    comparison_table_rows = []
     for stratum, defects in zip(result.strata, result.upper.defects):
         name = escape(stratum.name)
-        sample, comparison_defects = comparison_rows.get(stratum.name, (None, None))
+        table_rows.append((name, stratum.population, stratum.sample, defects))
         observed_rate = Fraction(stratum.sample, stratum.population)
-        comparison_rate = (
-            Fraction(sample, stratum.population) if sample is not None else Fraction(0)
-        )
+        comparison_rate = Fraction(0)
+        comparison_counts = comparison_rows.get(stratum.name)
+        if comparison_counts is not None:
+            sample, comparison_defects = comparison_counts
+            comparison_table_rows.append((name, stratum.population, sample, comparison_defects))
+            comparison_rate = Fraction(sample, stratum.population)
         coverage_rows.append((name, observed_rate, comparison_rate))
-        table_rows.append(
-            f'<tr><th scope="row"><bdi>{name}</bdi></th>'
-            f"<td>{stratum.population:,}</td>"
-            f"<td>{_quantity(stratum.sample, sample)}</td>"
-            f"<td>{_quantity(defects, comparison_defects)}</td></tr>"
-        )
 
     max_coverage = max(
         (max(observed_rate, comparison_rate) for _, observed_rate, comparison_rate in coverage_rows),
@@ -310,16 +386,22 @@ def render_report(
             f'<div class="chart-row"><dt><bdi>{name}</bdi></dt><dd>{bars}</dd></div>'
         )
 
-    table_rows_html = "\n".join(table_rows)
+    tables = _audit_table(primary_label if compared else None, table_rows)
+    if compared:
+        tables += _audit_table(comparison_label, comparison_table_rows)
     chart_rows_html = "\n".join(chart_rows)
     population = sum(stratum.population for stratum in result.strata)
-    sample = sum(stratum.sample for stratum in result.strata)
-    comparison_sample = (
-        sum(stratum.sample for stratum in comparison.strata)
-        if comparison is not None
-        else None
+    panels = []
+    if tolerance is not None:
+        plans = [(primary_label if compared else "Sample allocation", result)]
+        if comparison is not None:
+            plans.append((comparison_label, comparison))
+        panels.append(_tolerance_panel(tolerance, population, plans))
+    if reference is not None:
+        panels.append(_reference_panel(reference, result.alpha, population))
+    supplemental = (
+        '<div class="supplemental">' + "".join(panels) + "</div>" if panels else ""
     )
-    comparison_upper = comparison.upper.total if comparison is not None else None
     confidence = escape(nominal_percent(1 - result.alpha))
     synthetic_label = "<strong>Synthetic warehouse data.</strong> " if synthetic else ""
     legend = (
@@ -336,24 +418,8 @@ def render_report(
         if max_coverage
         else "Each stratum has zero sampled units."
     )
-    table_header = (
-        f"""<colgroup span="2"></colgroup>
-            <colgroup span="2"></colgroup>
-            <thead>
-              <tr><th class="stratum-header" scope="col" rowspan="2">Stratum</th>
-                <th scope="col" rowspan="2">Units</th>
-                <th class="plan-order" scope="colgroup" colspan="2">{primary_label} / {comparison_label}</th></tr>
-              <tr class="paired-columns"><th scope="col">Inspected</th><th scope="col">At bound</th></tr>
-            </thead>"""
-        if compared
-        else """<thead>
-              <tr><th class="stratum-header" scope="col">Stratum</th><th scope="col">Units</th>
-                <th scope="col">Inspected</th><th scope="col">At bound</th></tr>
-            </thead>"""
-    )
     intro = (
-        "Exact one-sided confidence bounds for two sampling plans on the same population, "
-        "shown for the zero-detection outcome under each plan."
+        "Exact upper bounds for two plans on the same lot, each conditional on zero detected exceptions."
         if compared
         else "Exact one-sided confidence bound for a finite population after zero detected exceptions."
     )
@@ -373,7 +439,7 @@ def render_report(
         <span class="emblem" aria-hidden="true"><span></span><span></span><span></span></span>
         LotBound
       </div>
-      <p class="badge">{confidence} confidence</p>
+      <p class="badge">{confidence} nominal confidence</p>
     </header>
     <div class="intro">
       <h1>How many exceptions could remain?</h1>
@@ -381,6 +447,7 @@ def render_report(
     </div>
     <section class="bounds{' compared' if compared else ''}" aria-label="Audit upper bounds">{cards}
     </section>
+    {supplemental}
     <div class="details">
       <section class="module" aria-labelledby="coverage-heading">
         <div class="module-title">
@@ -394,29 +461,21 @@ def render_report(
       </section>
       <section class="module" aria-labelledby="detail-heading">
         <h2 id="detail-heading">Audit detail</h2>
-        <div class="table-wrap" role="region" aria-label="Audit detail table" tabindex="0">
-          <table aria-describedby="table-note">
-            <caption class="sr-only">Population, inspected count, and exception placement at the upper bound</caption>
-            {table_header}
-            <tbody>
-              {table_rows_html}
-            </tbody>
-            <tfoot>
-              <tr><th scope="row">Total</th><td>{population:,}</td>
-                <td>{_quantity(sample, comparison_sample)}</td>
-                <td>{_quantity(result.upper.total, comparison_upper)}</td></tr>
-            </tfoot>
-          </table>
-        </div>
-        <p class="fine-print" id="table-note">At bound shows a hypothetical placement of exceptions that yields the maximum miss probability.</p>
+        <div class="audit-tables">{tables}</div>
+        <p class="fine-print" id="table-note">At bound shows a hypothetical placement of exceptions
+          that yields the maximum miss probability. CSV row order can determine which tied placement
+          is shown. All tied placements give the same bound and miss probability.</p>
       </section>
     </div>
     <section class="methods" aria-labelledby="methods-heading">
-      <h2 id="methods-heading">Assumptions</h2>
-      <p>Each stratum is sampled independently and uniformly without replacement at a fixed sample size.
-      The inspection detects every exception among sampled units. The bound applies to this
-      fixed population and these sampling plans. The miss probability is the chance of finding zero
-      exceptions. Endpoint decisions compare exact probabilities with the risk threshold.</p>
+      <h2 id="methods-heading">Design and coverage</h2>
+      <p>Use a complete sampling frame with mutually exclusive strata. Draw a fixed-size simple
+        random sample without replacement in each stratum, independently across strata.
+        Confirm the sampling design and classification accuracy separately.</p>
+      <p>Repeated-sample coverage is at least the nominal confidence level under this design
+        if the rule uses the full lot size as the upper bound when any exception is found.
+        The miss probability is the chance of finding zero exceptions. Endpoint decisions
+        compare exact probabilities with the risk threshold.</p>
     </section>
   </main>
 </body>

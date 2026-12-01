@@ -126,7 +126,7 @@ def test_audit_does_not_overwrite_its_input(tmp_path, capsys):
 def test_minimum_cli_risk_prints_exact_sub_100_confidence(tmp_path, capsys):
     plan = plan_file(tmp_path, "Front,5,4,0\nBack,5,1,0\n")
     assert main(["audit", str(plan), "--alpha", "0.000000000001"]) == 0
-    assert "99.9999999999% confidence" in capsys.readouterr().out
+    assert "99.9999999999% nominal confidence" in capsys.readouterr().out
 
 
 def test_verify_checks_expected_risk_alongside_plan(tmp_path, capsys):
@@ -239,7 +239,7 @@ def test_failure_to_stage_second_output_cleans_first_temporary_file(tmp_path, ca
         main(["audit", str(plan), "--certificate", str(certificate), "--report", str(report)])
 
     assert exc.value.code == 2
-    assert str(blocker) in capsys.readouterr().err
+    assert f"Could not stage {report}" in capsys.readouterr().err
     assert certificate.read_bytes() == b"Existing certificate"
     assert set(tmp_path.iterdir()) == {plan, certificate, blocker}
 
@@ -344,3 +344,28 @@ def test_verify_displays_very_large_stored_fractions_exactly(tmp_path, capsys):
 
     assert main(["verify", str(certificate)]) == 0
     assert f"exactly 0x1/{denominator:#x}" in capsys.readouterr().out
+
+
+def test_compare_checks_the_population_before_either_exact_calculation(tmp_path, capsys, monkeypatch):
+    plan = plan_file(tmp_path, "One,5,2,0\n")
+    other = plan_file(tmp_path, "One,6,2,0\n", filename="other.csv")
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("Incompatible plans triggered the exact solver")
+
+    monkeypatch.setattr(cli, "audit", fail_if_called)
+    for output in ([], ["--report", str(tmp_path / "report.html")]):
+        with pytest.raises(SystemExit) as exc:
+            main(["compare", str(plan), str(other)] + output)
+        assert exc.value.code == 2
+        assert "same strata, populations" in capsys.readouterr().err
+
+
+def test_audit_labels_nominal_confidence_and_repeated_sample_coverage(tmp_path, capsys):
+    plan = plan_file(tmp_path, "One,5,2,0\n")
+    assert main(["audit", str(plan)]) == 0
+
+    stdout = capsys.readouterr().out
+    assert "95% nominal confidence" in stdout
+    assert "repeated samples" in stdout
+    assert "full-lot bound" in stdout

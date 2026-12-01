@@ -59,9 +59,13 @@ class ReportTests(unittest.TestCase):
         self.assertIn("95%", html)
         self.assertIn("Primary sample allocation", html)
         self.assertIn("Comparison sample allocation", html)
-        self.assertIn(["Stratum", "Units", "Primary / Comparison"], report.header_rows)
-        self.assertIn(["North", "5", "4 / 3", "0 / 1"], report.rows)
-        self.assertIn(["South", "5", "1 / 2", "4 / 2"], report.rows)
+        self.assertIn('<caption class="plan-caption">Primary</caption>', html)
+        self.assertIn('<caption class="plan-caption">Comparison</caption>', html)
+        self.assertEqual(report.header_rows.count(["Stratum", "Units", "Inspected", "At bound"]), 2)
+        self.assertIn(["North", "5", "4", "0"], report.rows)
+        self.assertIn(["North", "5", "3", "1"], report.rows)
+        self.assertIn(["South", "5", "1", "4"], report.rows)
+        self.assertIn(["South", "5", "2", "2"], report.rows)
         self.assertEqual(report.tags.count("h1"), 1)
         self.assertIn(("lang", "en"), report.attributes)
 
@@ -95,7 +99,7 @@ class ReportTests(unittest.TestCase):
 
         html = render_report(result)
 
-        self.assertIn("99.9999999999% confidence", html)
+        self.assertIn("99.9999999999% nominal confidence", html)
         self.assertRegex(
             html, r'Maximum miss probability</strong>\s+<span class="edge-threshold">Risk threshold '
             r'<strong>0\.0000000001%</strong>',
@@ -124,6 +128,18 @@ class ReportTests(unittest.TestCase):
         self.assertIn("chance of finding zero exceptions", " ".join(html.split()))
         self.assertIn('id="table-note">At bound shows a hypothetical placement', html)
         self.assertIn(("aria-describedby", "table-note"), report.attributes)
+        self.assertIn("CSV row order", html)
+
+    def test_explains_repeated_sample_coverage_and_design_assumptions(self):
+        result = audit([Stratum("North", 10, 4)])
+
+        text = " ".join(render_report(result).split())
+
+        self.assertIn("complete sampling frame", text)
+        self.assertIn("mutually exclusive strata", text)
+        self.assertIn("Confirm the sampling design and classification accuracy separately", text)
+        self.assertIn("Repeated-sample coverage is at least the nominal confidence level", text)
+        self.assertIn("full lot size as the upper bound when any exception is found", text)
 
     def test_only_synthetic_comparison_is_labeled_synthetic(self):
         primary = audit([Stratum("North", 10, 4)])
@@ -136,10 +152,30 @@ class ReportTests(unittest.TestCase):
         self.assertIn("Proportional sample allocation", html)
         self.assertIn("Uneven coverage ", html)
         self.assertIn("Proportional coverage ", html)
-        report = ReportHTML(html)
-        self.assertIn(["Stratum", "Units", "Uneven / Proportional"], report.header_rows)
-        self.assertIn(("scope", "colgroup"), report.attributes)
+        self.assertIn('<caption class="plan-caption">Uneven</caption>', html)
+        self.assertIn('<caption class="plan-caption">Proportional</caption>', html)
+        self.assertIn("each conditional on zero detected exceptions", html)
         self.assertNotIn("Synthetic warehouse data", render_report(primary, comparison=comparison))
+
+    def test_renders_optional_tolerance_decision_and_reproducible_reference(self):
+        primary = audit([Stratum("North", 5, 4), Stratum("South", 5, 1)])
+        comparison = audit([Stratum("North", 5, 3), Stratum("South", 5, 2)])
+        reference = audit([Stratum("Whole lot", 10, 5)])
+
+        html = render_report(
+            primary, comparison=comparison, synthetic=True, tolerance=3, reference=reference
+        )
+
+        self.assertIn("30% exception tolerance", html)
+        self.assertIn("<dt>Uneven</dt><dd>Bound exceeds tolerance</dd>", html)
+        self.assertIn("<dt>Proportional</dt><dd>Bound is within tolerance</dd>", html)
+        self.assertIn("Simple random sample reference", html)
+        self.assertIn("3 exceptions", html)
+        self.assertIn("Whole lot,10,5,0", html)
+        self.assertIn("Risk threshold 5%", html)
+        plain = render_report(primary, comparison=comparison)
+        self.assertNotIn("exception tolerance", plain)
+        self.assertNotIn("Simple random sample reference", plain)
 
     def test_incompatible_comparisons_share_the_same_validation(self):
         from lotbound.core import validate_comparison
