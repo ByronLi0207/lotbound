@@ -442,6 +442,9 @@ def test_assess_reports_preinspection_miss_risk(tmp_path, capsys, tolerance, ris
     stdout = capsys.readouterr().out
     assert "Planned sample: 5" in stdout
     assert f"Maximum miss probability: {risk}." in stdout
+    assert "Worst-case placement at this count:" in stdout
+    assert "  Front: " + ("0" if tolerance == "3" else "1") in stdout
+    assert "  Back: 4" in stdout
     assert f"If the inspection finds zero exceptions: {decision}." in stdout
     assert "Exact maximum miss probability" not in stdout
     assert main([*args, "--exact-risk"]) == 0
@@ -461,6 +464,7 @@ def test_assess_handles_full_lot_tolerance_without_calling_the_solver(tmp_path, 
     assert main([*args, "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["first_unacceptable"] is payload["maximum_miss_probability"] is None
+    assert payload["worst_case_allocation"] is None
     assert payload["zero_findings_support_tolerance"] is True
 
 
@@ -508,6 +512,10 @@ def test_assess_compares_designs_with_distinct_budgets_and_reordered_rows(tmp_pa
         "tolerance_count": 3,
         "first_unacceptable": 4,
         "maximum_miss_probability": "1/5",
+        "worst_case_allocation": [
+            {"stratum": "Front", "exceptions": 0},
+            {"stratum": "Back", "exceptions": 4},
+        ],
         "zero_findings_support_tolerance": False,
     }
     assert payload["comparison"] == {
@@ -515,6 +523,10 @@ def test_assess_compares_designs_with_distinct_budgets_and_reordered_rows(tmp_pa
         "plan_id": "B",
         "sample": 6,
         "maximum_miss_probability": "1/50",
+        "worst_case_allocation": [
+            {"stratum": "Back", "exceptions": 3},
+            {"stratum": "Front", "exceptions": 1},
+        ],
         "zero_findings_support_tolerance": True,
     }
 
@@ -712,6 +724,55 @@ def test_verify_round_trips_its_printed_exact_risk(tmp_path, capsys, denominator
     assert main(["verify", str(certificate)]) == 0
     printed = capsys.readouterr().out.split("(exactly ", 1)[1].split(").", 1)[0]
     assert main(["verify", str(certificate), "--alpha", printed]) == 0
+
+
+def test_verify_reads_an_exact_alpha_file_larger_than_a_command_argument(tmp_path, capsys):
+    denominator = 2**1_200_000
+    alpha = Fraction(1, denominator)
+    certificate = tmp_path / "audit.json"
+    certificate.write_text(certificate_text(audit([Stratum("One", 5, 5)], alpha)), encoding="utf-8")
+    threshold = tmp_path / "threshold.txt"
+    fraction = f"0x1/{denominator:#x}"
+    threshold.write_text(f"{fraction}\n", encoding="utf-8")
+    assert threshold.stat().st_size > 256 * 1024
+
+    args = ["verify", str(certificate), "--alpha-file", str(threshold), "--json"]
+    assert main(args) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["certificate_valid"] is True
+    assert payload["alpha"] == fraction
+
+    threshold.write_text("1/20\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        main(args)
+    assert exc.value.code == 2
+    captured = capsys.readouterr()
+    assert "expected alpha" in captured.err and threshold.name in captured.err
+    assert captured.out == "" and len(captured.err) < 2_000
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [(b"0.05\n0.06\n", "decimal"), (b"\xff", "UTF-8"), (b" " * (2 * 1024 * 1024 + 1), "byte limit")],
+    ids=["two-values", "invalid-utf8", "over-limit"],
+)
+def test_verify_rejects_invalid_alpha_files_before_reading_the_certificate(tmp_path, capsys, content, message):
+    threshold = tmp_path / "threshold.txt"
+    threshold.write_bytes(content)
+    with pytest.raises(SystemExit) as exc:
+        main(["verify", str(tmp_path / "missing.json"), "--alpha-file", str(threshold)])
+
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert threshold.name in error and message.lower() in error.lower()
+
+
+def test_verify_rejects_both_expected_alpha_sources(tmp_path, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["verify", str(tmp_path / "audit.json"), "--alpha", "0.05",
+              "--alpha-file", str(tmp_path / "threshold.txt")])
+    assert exc.value.code == 2
+    assert "not allowed with argument --alpha" in capsys.readouterr().err
 
 
 def test_json_uses_null_for_an_absent_excluded_count(tmp_path, capsys):

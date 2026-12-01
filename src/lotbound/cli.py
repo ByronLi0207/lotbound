@@ -18,7 +18,8 @@ from .core import (
 )
 from .display import nominal_percent, percent, risk_relation
 from .exchange import (
-    _CERTIFICATE_BYTES, certificate_text, read_certificate, read_design_file, read_plan, read_plan_file,
+    _CERTIFICATE_BYTES, _read_text, certificate_text, read_certificate, read_design_file, read_plan,
+    read_plan_file,
 )
 from .handoff import decision_text, publish_audit_directory, read_decision_file
 from .report import render_report, validate_plan_label
@@ -52,6 +53,15 @@ def _verification_alpha(value: str) -> Fraction:
     raise argparse.ArgumentTypeError(
         "Use a fraction between 0 and 1 with decimal or 0x hexadecimal integer components."
     )
+
+
+def _verification_alpha_file(path: Path) -> Fraction:
+    try:
+        return _verification_alpha(_read_text(path, _CERTIFICATE_BYTES).strip())
+    except UnicodeDecodeError as error:
+        raise ValueError(f"Invalid alpha file {path}: expected UTF-8 text.") from error
+    except (argparse.ArgumentTypeError, ValueError) as error:
+        raise ValueError(f"Invalid alpha file {path}: {error}") from error
 
 
 def _exact_fraction(value: Fraction) -> str:
@@ -157,6 +167,13 @@ def _summary_json(result: AuditResult, tolerance: Optional[int]) -> dict:
 
 def _assessment_json(result: AssessmentResult) -> dict:
     witness = result.first_unacceptable
+    allocation = (
+        [
+            {"stratum": stratum.name, "exceptions": count}
+            for stratum, count in zip(result.strata, witness.defects)
+        ]
+        if witness is not None else None
+    )
     return {
         "population": sum(item.population for item in result.strata),
         "sample": sum(item.sample for item in result.strata),
@@ -164,6 +181,7 @@ def _assessment_json(result: AssessmentResult) -> dict:
         "tolerance_count": result.tolerance_count,
         "first_unacceptable": witness.total if witness is not None else None,
         "maximum_miss_probability": _exact_fraction(witness.probability) if witness is not None else None,
+        "worst_case_allocation": allocation,
         "zero_findings_support_tolerance": result.zero_findings_support_tolerance,
     }
 
@@ -183,6 +201,9 @@ def _print_assessment(result: AssessmentResult, *, exact_risk: bool) -> None:
               f"({risk_relation(risk, result.alpha)}).")
         if exact_risk:
             print(f"Exact maximum miss probability: {_exact_fraction(risk)}.")
+        print("Worst-case placement at this count:")
+        for stratum, count in zip(result.strata, witness.defects):
+            print(f"  {stratum.name}: {count:,}")
     outcome = "supports tolerance" if result.zero_findings_support_tolerance else "insufficient evidence"
     print(f"If the inspection finds zero exceptions: {outcome}.")
 
@@ -245,6 +266,15 @@ def _audit_file(args: argparse.Namespace) -> None:
     if args.decision and (args.certificate is None or tolerance is None):
         raise ValueError("Writing --decision requires --certificate and --tolerance-count.")
     plan = read_plan_file(args.plan)
+    protected = (args.plan,)
+    if args.design is not None:
+        design = read_design_file(args.design)
+        if set(plan) != set(design):
+            raise ValueError(
+                f"Observed plan {args.plan} does not match preset design {args.design}. "
+                "Stratum names, populations and sample sizes must agree."
+            )
+        protected += (args.design,)
     if tolerance is not None:
         validate_tolerance(tolerance, sum(item.population for item in plan))
     result = audit(plan, args.alpha)
@@ -262,7 +292,7 @@ def _audit_file(args: argparse.Namespace) -> None:
                 outputs.append((args.decision, decision_text(certificate, tolerance)))
         if args.report:
             outputs.append((args.report, render_report(result, tolerance=tolerance)))
-        _write_outputs(outputs, protected=(args.plan,))
+        _write_outputs(outputs, protected=protected)
     if args.json_output:
         print(json.dumps(_summary_json(result, tolerance)))
     else:
@@ -305,6 +335,7 @@ def _compare_files(args: argparse.Namespace) -> None:
 
 
 def _verify_file(args: argparse.Namespace) -> None:
+    expected_alpha = _verification_alpha_file(args.alpha_file) if args.alpha_file else args.alpha
     tolerance = args.tolerance_count
     decision = read_decision_file(args.decision) if args.decision else None
     if decision is not None:
@@ -314,9 +345,11 @@ def _verify_file(args: argparse.Namespace) -> None:
     result = read_certificate(
         args.certificate, expected_sha256=decision.certificate_sha256 if decision is not None else None
     )
-    if args.alpha is not None and result.alpha != args.alpha:
+    if expected_alpha is not None and result.alpha != expected_alpha:
+        if args.alpha_file:
+            raise ValueError(f"Certificate alpha differs from expected alpha in {args.alpha_file}.")
         raise ValueError(f"Certificate alpha {_risk_label(result.alpha)} "
-                         f"differs from expected alpha {_risk_label(args.alpha)}.")
+                         f"differs from expected alpha {_risk_label(expected_alpha)}.")
     if args.plan and result.strata != read_plan_file(args.plan):
         raise ValueError("Certificate strata differ from the supplied plan.")
     if tolerance is not None:
@@ -374,6 +407,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     plan.set_defaults(handler=_assess_file)
     run = commands.add_parser("audit", help="Compute a bound from a zero-exception CSV plan.")
     run.add_argument("plan", type=Path)
+    run.add_argument("--design", type=Path, help="check the observed plan against this preset design CSV")
     run.add_argument("--alpha", type=_decimal_alpha, default=DEFAULT_ALPHA,
                      help="risk threshold as an exact decimal (default: 0.05)")
     run.add_argument("--certificate", type=Path, help="write a JSON certificate")
@@ -395,8 +429,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     check.add_argument("certificate", type=Path)
     check.add_argument("--plan", type=Path, help="verify that the certificate matches this CSV")
     check.add_argument("--decision", type=Path, help="check a decision record and use its tolerance")
-    check.add_argument("--alpha", type=_verification_alpha,
-                       help="expected exact risk threshold, as a decimal or fraction")
+    alpha_source = check.add_mutually_exclusive_group()
+    alpha_source.add_argument("--alpha", type=_verification_alpha,
+                              help="expected exact risk threshold, as a decimal or fraction")
+    alpha_source.add_argument("--alpha-file", type=Path,
+                              help="UTF-8 file with one expected exact risk threshold")
     check.set_defaults(handler=_verify_file)
     for command in (plan, run, compare, check):
         command.add_argument("--json", action="store_true", dest="json_output",

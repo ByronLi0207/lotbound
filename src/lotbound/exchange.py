@@ -89,8 +89,20 @@ def read_plan(stream: TextIO) -> tuple[Stratum, ...]:
     return _read_strata_csv(stream, observed=True)
 
 
+def _read_strata_file(path: Path, *, observed: bool) -> tuple[Stratum, ...]:
+    try:
+        stream = StringIO(_read_text(path, _CSV_BYTES, encoding="utf-8"), newline="")
+        return _read_strata_csv(stream, observed=observed)
+    except UnicodeDecodeError as error:
+        raise UnicodeDecodeError(
+            error.encoding, error.object, error.start, error.end, f"{error.reason} in {path}"
+        ) from error
+    except ValueError as error:
+        raise ValueError(f"{path}: {error}") from error
+
+
 def read_plan_file(path: Path) -> tuple[Stratum, ...]:
-    return read_plan(StringIO(_read_text(path, _CSV_BYTES, encoding="utf-8"), newline=""))
+    return _read_strata_file(path, observed=True)
 
 
 def read_design(stream: TextIO) -> tuple[Stratum, ...]:
@@ -99,7 +111,7 @@ def read_design(stream: TextIO) -> tuple[Stratum, ...]:
 
 
 def read_design_file(path: Path) -> tuple[Stratum, ...]:
-    return read_design(StringIO(_read_text(path, _CSV_BYTES, encoding="utf-8"), newline=""))
+    return _read_strata_file(path, observed=False)
 
 
 def _fraction_record(value: Fraction) -> dict:
