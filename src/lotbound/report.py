@@ -4,7 +4,7 @@ from fractions import Fraction
 from html import escape
 from typing import Optional
 
-from .core import AuditResult
+from .core import AuditResult, validate_comparison
 from .display import nominal_percent, percent, risk_relation
 
 
@@ -87,7 +87,7 @@ h1 { font-size: clamp(28px, 4.5vw, 49px); font-weight: 740; letter-spacing: -.05
 .bound-edge {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 6px 12px;
   margin-top: 12px;
   padding-top: 10px;
   border-top: 1px solid var(--card-line);
@@ -96,6 +96,7 @@ h1 { font-size: clamp(28px, 4.5vw, 49px); font-weight: 740; letter-spacing: -.05
   line-height: 1.4;
 }
 .bound-edge strong { color: var(--card-accent); font-weight: 700; }
+.edge-threshold { grid-column: 1 / -1; overflow-wrap: anywhere; }
 .edge-title { font-weight: 700; }
 .edge-caption { white-space: nowrap; }
 .edge-relation { color: var(--card-accent); font-weight: 650; }
@@ -127,9 +128,12 @@ h1 { font-size: clamp(28px, 4.5vw, 49px); font-weight: 740; letter-spacing: -.05
 .table-wrap:focus-visible { outline: 2px solid #146958; outline-offset: 2px; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { padding: 7px; text-align: right; border-bottom: 1px solid #e9ece3; }
-th:first-child { text-align: left; padding-left: 0; }
+th[scope="row"], .stratum-header { text-align: left; padding-left: 0; }
 th:last-child, td:last-child { padding-right: 0; }
 thead th { font-size: 11px; font-weight: 750; color: var(--muted); white-space: nowrap; }
+thead th[rowspan] { vertical-align: bottom; }
+thead .plan-order { padding: 4px 0 0; text-align: center; border-bottom: 0; }
+thead .paired-columns th { padding-top: 2px; }
 tbody th { overflow-wrap: anywhere; min-width: 84px; font-weight: 640; }
 td, tfoot th { white-space: nowrap; }
 td .data-observed { color: #0b604e; }
@@ -195,7 +199,7 @@ def _endpoint_probability(probability: Fraction, alpha: Fraction) -> str:
     )
 
 
-def _card(result: AuditResult, title: str, variant: str) -> str:
+def _card(result: AuditResult, title: str, variant: str, alpha_label: str) -> str:
     population = sum(stratum.population for stratum in result.strata)
     sample = sum(stratum.sample for stratum in result.strata)
     upper = result.upper
@@ -224,6 +228,7 @@ def _card(result: AuditResult, title: str, variant: str) -> str:
           <p class="sample-size">{sample:,} inspected / {population:,} units</p>
         </div>
         <div class="bound-edge">
+          <p class="edge-threshold">Risk threshold <strong>{alpha_label}</strong></p>
           <div>
             <p class="edge-title">At bound</p>
             {_endpoint_probability(upper.probability, result.alpha)}
@@ -233,9 +238,8 @@ def _card(result: AuditResult, title: str, variant: str) -> str:
       </article>"""
 
 
-def _coverage_bar(coverage: Fraction, max_coverage: Fraction, variant: str) -> str:
+def _coverage_bar(coverage: Fraction, max_coverage: Fraction, variant: str, label: str) -> str:
     width = float(coverage / max_coverage) * 100 if max_coverage else 0
-    label = "Comparison" if variant == "comparison" else "Primary"
     return f"""
             <span class="series">
               <span class="sr-only">{label} coverage </span>
@@ -251,23 +255,22 @@ def render_report(
 ) -> str:
     """Render an audit, with optional comparison and bundled synthetic demo labeling."""
     compared = comparison is not None
+    primary_label, comparison_label = (
+        ("Uneven", "Proportional") if synthetic else ("Primary", "Comparison")
+    )
     comparison_rows = {}
     if comparison is not None:
-        observed_population = {stratum.name: stratum.population for stratum in result.strata}
-        comparison_population = {
-            stratum.name: stratum.population for stratum in comparison.strata
-        }
-        if observed_population != comparison_population or result.alpha != comparison.alpha:
-            raise ValueError("Comparison requires the same strata, populations and confidence.")
+        validate_comparison(result, comparison)
         comparison_rows = {
             stratum.name: (stratum.sample, defects)
             for stratum, defects in zip(comparison.strata, comparison.upper.defects)
         }
 
-    title = "Primary sample allocation" if compared else "Sample allocation"
-    cards = _card(result, title, "observed")
+    alpha = escape(nominal_percent(result.alpha))
+    title = f"{primary_label} sample allocation" if compared else "Sample allocation"
+    cards = _card(result, title, "observed", alpha)
     if comparison is not None:
-        cards += _card(comparison, "Comparison sample allocation", "comparison")
+        cards += _card(comparison, f"{comparison_label} sample allocation", "comparison", alpha)
 
     coverage_rows = []
     table_rows = []
@@ -292,9 +295,9 @@ def render_report(
     )
     chart_rows = []
     for name, observed_rate, comparison_rate in coverage_rows:
-        bars = _coverage_bar(observed_rate, max_coverage, "observed")
+        bars = _coverage_bar(observed_rate, max_coverage, "observed", primary_label)
         if compared:
-            bars += _coverage_bar(comparison_rate, max_coverage, "comparison")
+            bars += _coverage_bar(comparison_rate, max_coverage, "comparison", comparison_label)
         chart_rows.append(
             f'<div class="chart-row"><dt><bdi>{name}</bdi></dt><dd>{bars}</dd></div>'
         )
@@ -310,12 +313,11 @@ def render_report(
     )
     comparison_upper = comparison.upper.total if comparison is not None else None
     confidence = escape(nominal_percent(1 - result.alpha))
-    alpha = escape(nominal_percent(result.alpha))
     synthetic_label = "<strong>Synthetic warehouse data.</strong> " if synthetic else ""
     legend = (
-        """<div class="legend" aria-label="Chart legend">
-             <span><i class="swatch observed" aria-hidden="true"></i>Primary</span>
-             <span><i class="swatch comparison" aria-hidden="true"></i>Comparison</span>
+        f"""<div class="legend" aria-label="Chart legend">
+             <span><i class="swatch observed" aria-hidden="true"></i>{primary_label}</span>
+             <span><i class="swatch comparison" aria-hidden="true"></i>{comparison_label}</span>
            </div>"""
         if compared
         else ""
@@ -326,9 +328,21 @@ def render_report(
         if max_coverage
         else "Each stratum has zero sampled units."
     )
-    table_note = "At bound shows a placement that maximizes the chance of zero detections."
-    if compared:
-        table_note = "Paired values show primary / comparison. " + table_note
+    table_header = (
+        f"""<colgroup span="2"></colgroup>
+            <colgroup span="2"></colgroup>
+            <thead>
+              <tr><th class="stratum-header" scope="col" rowspan="2">Stratum</th>
+                <th scope="col" rowspan="2">Units</th>
+                <th class="plan-order" scope="colgroup" colspan="2">{primary_label} / {comparison_label}</th></tr>
+              <tr class="paired-columns"><th scope="col">Inspected</th><th scope="col">At bound</th></tr>
+            </thead>"""
+        if compared
+        else """<thead>
+              <tr><th class="stratum-header" scope="col">Stratum</th><th scope="col">Units</th>
+                <th scope="col">Inspected</th><th scope="col">At bound</th></tr>
+            </thead>"""
+    )
     intro = (
         "Exact one-sided confidence bounds for two sampling plans on the same population, "
         "shown for the zero-detection outcome under each plan."
@@ -375,10 +389,7 @@ def render_report(
         <div class="table-wrap" role="region" aria-label="Audit detail table" tabindex="0">
           <table aria-describedby="table-note">
             <caption class="sr-only">Population, inspected count, and exception placement at the upper bound</caption>
-            <thead>
-              <tr><th scope="col">Stratum</th><th scope="col">Units</th>
-                <th scope="col">Inspected</th><th scope="col">At bound</th></tr>
-            </thead>
+            {table_header}
             <tbody>
               {table_rows_html}
             </tbody>
@@ -389,7 +400,7 @@ def render_report(
             </tfoot>
           </table>
         </div>
-        <p class="fine-print" id="table-note">{table_note}</p>
+        <p class="fine-print" id="table-note">At bound shows a placement that maximizes the chance of zero detections.</p>
       </section>
     </div>
     <section class="methods" aria-labelledby="methods-heading">
@@ -397,7 +408,7 @@ def render_report(
       <p>Each stratum is sampled independently and uniformly without replacement at a fixed sample size.
       The inspection detects every exception among sampled units. The bound applies to this
       fixed population and these sampling plans. Endpoint decisions compare the exact probabilities
-      with the risk threshold alpha ({alpha}).</p>
+      with the risk threshold.</p>
     </section>
   </main>
 </body>

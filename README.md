@@ -6,12 +6,14 @@ LotBound computes an exact finite-population upper bound after a stratified rand
 
 [Download the standalone HTML demo](assets/warehouse-report.html?raw=1) and open it in a browser.
 
-Both plans inspect **200 of 10,000** units in a synthetic warehouse. The uneven plan leaves **776** exceptions within the 95% upper bound. A proportional allocation of the same effort lowers the bound to **147**. Under the uneven plan, placing all 776 exceptions in Returns has a **5.000200%** chance of producing zero findings. With 777 exceptions, even the most favorable placement misses them all less than 5% of the time.
+Both plans inspect **200 of 10,000** units in a synthetic warehouse. The uneven plan leaves **776** exceptions within the 95% upper bound. A proportional allocation of the same effort lowers the bound to **147**. Under the uneven plan, placing all 776 exceptions in Returns has about a **5.000200%** chance of producing zero findings. With 777 exceptions, even the most favorable placement misses them all less than 5% of the time.
 
-| Sampling allocation | Upper count | First excluded count | Worst-case miss chance at first excluded count |
+| Sampling allocation | Upper count | First excluded count | Worst-case miss chance at first excluded count (rounded) |
 | --- | ---: | ---: | ---: |
 | Uneven | 776 (7.76%) | 777 | 4.955556% |
 | Proportional | 147 (1.47%) | 148 | 4.919499% |
+
+For a preset tolerance of **2%** (200 exceptions), zero findings under the proportional plan put its upper bound below tolerance. The uneven plan leaves values above tolerance within its bound. A simple random sample of 200 units from the entire lot, treated as one stratum, also gives an upper bound of **147** in this example. Fixed-quota inspections use their actual per-stratum samples in the calculation.
 
 If your samples have fixed quotas by batch, site, or warehouse zone, the chance of missing every exception depends on where the exceptions are. LotBound maximizes that chance over all allowed placements, then returns the cutoff and an allocation that attains it. You can share the exact calculation as a JSON certificate or show the sampling coverage and allocation in an offline HTML report.
 
@@ -21,6 +23,13 @@ From the repository root, run the bundled demo with **Python 3.9 or newer**.
 
 ```sh
 PYTHONPATH=src python3 -m lotbound demo
+```
+
+In PowerShell, run the same source demo with these commands.
+
+```powershell
+$env:PYTHONPATH = 'src'
+python -m lotbound demo
 ```
 
 Open `build/report.html` in a browser. The same command writes `build/uneven.json` and `build/balanced.json`. The demo requires no runtime packages, network access, or credentials. The bundled CSVs are synthetic, created for this project, and distributed under its MIT license.
@@ -79,6 +88,8 @@ assert worst_case(strata, 5).probability == Fraction(1, 25)
 assert verify(result)
 ```
 
+[Python API reference](docs/python-api.md) covers validation, return types, and ties.
+
 ## Assumptions and limits
 
 - Each stratum is a known finite set. Its sample is fixed in size, drawn uniformly without replacement and independently of the other strata. Each inspected unit is classified correctly as conforming or exceptional.
@@ -91,7 +102,7 @@ assert verify(result)
 
 The no-finding probability in a stratum is hypergeometric. Adding another exception multiplies this probability by a decreasing factor. Selecting the largest factors across strata gives the exact maximum, and a binary search finds its crossing of the risk threshold. LotBound ranks the factors with integers and compares probabilities as exact fractions. [Derivation, complexity, and sources](docs/method.md).
 
-The tests enumerate small populations and samples to check exact maximum probabilities and coverage. They also compare 33 values against base R, including two published stratified designs. One printed endpoint differs from the exact first-excluded count under the paper's convention. The method notes give both exact boundaries. [Reference examples and reproduction](docs/method.md#reference-checks), [reproducible timings](docs/method.md#reproduce-the-performance-measurements).
+The tests enumerate small populations and samples to check exact maximum probabilities and coverage. They also compare 33 probabilities against a checked-in fixture generated with base R, including two published stratified designs. A separate CI job regenerates that fixture with R 4.5.2 and compares the values within tolerance. One printed endpoint differs from the exact first-excluded count under the paper's convention. The method notes give both exact boundaries. [Reference examples and reproduction](docs/method.md#reference-checks), [reproducible timings](docs/method.md#reproduce-the-performance-measurements).
 
 ## Related tools
 

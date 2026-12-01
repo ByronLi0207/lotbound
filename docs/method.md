@@ -28,7 +28,15 @@ The verifier checks `sum(k)`, feasibility, and the exact probability of each end
 
 ## Reference checks
 
-The base R fixture exhausts admissible allocations and evaluates each with `stats::dhyper`. The bundled script reproduces the fixture without Python or third-party R packages. The test suite also independently enumerates small samples to check coverage. [R hypergeometric reference](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/Hypergeometric.html).
+The checked-in base R fixture contains 33 probabilities calculated by enumerating admissible allocations and evaluating each with `stats::dhyper`. Pytest compares against those stored values with relative tolerance `3e-13` and requires exact agreement for zero. It also independently enumerates small samples to check coverage. [R hypergeometric reference](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/Hypergeometric.html).
+
+From the repository root, run the separate regeneration check. It uses pinned R 4.5.2 in CI and compares the new values, columns, and ordered keys with the committed fixture.
+
+```sh
+Rscript --vanilla scripts/verify_r_reference.R
+```
+
+To write regenerated data to a file for inspection, run `Rscript --vanilla scripts/reference.R <output.csv>` with your chosen output path.
 
 Gross and Frankel's section III uses population sizes 1,000 and 2,000 with two allocations of 600 draws. The displayed risk here is from independent R enumeration, rounded for the table.
 

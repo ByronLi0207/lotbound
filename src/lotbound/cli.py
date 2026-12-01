@@ -3,13 +3,14 @@
 import argparse
 import os
 import re
+from contextlib import suppress
 from fractions import Fraction
 from importlib.resources import files
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Optional, Sequence
 
-from .core import DEFAULT_ALPHA, AuditResult, audit
+from .core import DEFAULT_ALPHA, AuditResult, audit, validate_comparison
 from .display import nominal_percent, percent, risk_relation
 from .exchange import certificate_text, read_certificate, read_plan, read_plan_file
 from .report import render_report
@@ -21,17 +22,36 @@ def _decimal_alpha(value: str) -> Fraction:
     return Fraction(value)
 
 
-def _write_text(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n",
-                            dir=path.parent, delete=False) as handle:
-        temporary = Path(handle.name)
-        try:
-            handle.write(text)
-            handle.close()
-            os.replace(temporary, path)
-        finally:
-            temporary.unlink(missing_ok=True)
+def _write_outputs(outputs: dict[Path, str]) -> None:
+    destinations = [path.resolve() for path in outputs]
+    if any(path in other.parents for path in destinations for other in destinations):
+        raise ValueError("An output destination cannot be a parent directory of another output.")
+    for path in outputs:
+        if path.is_dir():
+            raise IsADirectoryError(f"Output destination is a directory: {path}")
+
+    staged = {}
+    written = []
+    try:
+        for path, text in outputs.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with NamedTemporaryFile(
+                mode="w", encoding="utf-8", newline="\n", dir=path.parent, delete=False
+            ) as handle:
+                staged[path] = Path(handle.name)
+                handle.write(text)
+        for path, temporary in staged.items():
+            try:
+                os.replace(temporary, path)
+            except OSError as error:
+                detail = error.strerror or str(error)
+                completed = f" Already written: {', '.join(map(str, written))}." if written else ""
+                raise OSError(f"Could not replace {path}: {detail}.{completed}") from error
+            written.append(path)
+    finally:
+        for temporary in staged.values():
+            with suppress(OSError):
+                temporary.unlink(missing_ok=True)
 
 
 def _summary(result: AuditResult) -> None:
@@ -60,10 +80,12 @@ def _audit_file(args: argparse.Namespace) -> None:
     if len(set(paths)) != len(paths):
         raise ValueError("The plan, certificate and report must use distinct paths.")
     result = audit(read_plan_file(args.plan), args.alpha)
+    outputs = {}
     if args.certificate:
-        _write_text(args.certificate, certificate_text(result))
+        outputs[args.certificate] = certificate_text(result)
     if args.report:
-        _write_text(args.report, render_report(result))
+        outputs[args.report] = render_report(result)
+    _write_outputs(outputs)
     _summary(result)
 
 
@@ -72,9 +94,10 @@ def _compare_files(args: argparse.Namespace) -> None:
         raise ValueError("The report must use a path distinct from both plans.")
     primary = audit(read_plan_file(args.primary), args.alpha)
     comparison = audit(read_plan_file(args.comparison), args.alpha)
-    report = render_report(primary, comparison=comparison)
     if args.report:
-        _write_text(args.report, report)
+        _write_outputs({args.report: render_report(primary, comparison=comparison)})
+    else:
+        validate_comparison(primary, comparison)
     print("Primary sample allocation")
     _summary(primary)
     print()
@@ -101,9 +124,11 @@ def _demo(args: argparse.Namespace) -> None:
         uneven = audit(read_plan(source))
     with data.joinpath("warehouse-balanced.csv").open("r", encoding="utf-8", newline="") as source:
         balanced = audit(read_plan(source))
-    _write_text(args.output / "report.html", render_report(uneven, comparison=balanced, synthetic=True))
-    _write_text(args.output / "uneven.json", certificate_text(uneven))
-    _write_text(args.output / "balanced.json", certificate_text(balanced))
+    _write_outputs({
+        args.output / "report.html": render_report(uneven, comparison=balanced, synthetic=True),
+        args.output / "uneven.json": certificate_text(uneven),
+        args.output / "balanced.json": certificate_text(balanced),
+    })
     print("Uneven warehouse allocation")
     _summary(uneven)
     print()

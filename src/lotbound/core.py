@@ -43,6 +43,14 @@ class AuditResult:
     first_excluded: Optional[Witness]
 
 
+def validate_comparison(primary: AuditResult, comparison: AuditResult) -> None:
+    """Require matching named strata, population sizes, and risk thresholds."""
+    primary_population = {stratum.name: stratum.population for stratum in primary.strata}
+    comparison_population = {stratum.name: stratum.population for stratum in comparison.strata}
+    if primary_population != comparison_population or primary.alpha != comparison.alpha:
+        raise ValueError("Comparison requires the same strata, populations and confidence.")
+
+
 def _validated_strata(strata: Iterable[Stratum]) -> tuple[Stratum, ...]:
     strata = tuple(islice(strata, MAX_STRATA + 1))
     if not 1 <= len(strata) <= MAX_STRATA:

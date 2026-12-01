@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from lotbound import cli
 from lotbound.cli import main
 from lotbound.exchange import read_certificate
 
@@ -157,10 +158,11 @@ def test_compare_rejects_different_populations_before_writing(tmp_path, capsys):
     plan = plan_file(tmp_path, "Front,5,4,0\nBack,5,1,0\n")
     other = plan_file(tmp_path, "Front,6,4,0\nBack,4,3,0\n", filename="other.csv")
     report = tmp_path / "comparison.html"
-    with pytest.raises(SystemExit) as exc:
-        main(["compare", str(plan), str(other), "--report", str(report)])
-    assert exc.value.code == 2
-    assert "same strata, populations" in capsys.readouterr().err
+    for output in ([], ["--report", str(report)]):
+        with pytest.raises(SystemExit) as exc:
+            main(["compare", str(plan), str(other)] + output)
+        assert exc.value.code == 2
+        assert "same strata, populations" in capsys.readouterr().err
     assert not report.exists()
 
 
@@ -170,3 +172,72 @@ def test_cli_labels_equal_rounded_probabilities_by_their_exact_risk(tmp_path, ca
     stdout = capsys.readouterr().out
     assert "worst-case miss probability about 0.00003%, above alpha" in stdout
     assert "worst-case miss probability about 0.00003%, below alpha" in stdout
+
+
+def test_blocked_report_preserves_existing_certificate(tmp_path, capsys):
+    plan = plan_file(tmp_path, "One,5,2,0\n")
+    certificate = tmp_path / "audit.json"
+    certificate.write_bytes(b"Existing certificate")
+    report = tmp_path / "audit.html"
+    report.mkdir()
+
+    with pytest.raises(SystemExit) as exc:
+        main(["audit", str(plan), "--certificate", str(certificate), "--report", str(report)])
+
+    assert exc.value.code == 2
+    assert str(report) in capsys.readouterr().err
+    assert certificate.read_bytes() == b"Existing certificate"
+    assert set(tmp_path.iterdir()) == {plan, certificate, report}
+
+
+def test_late_replace_failure_identifies_the_output_already_written(tmp_path, capsys, monkeypatch):
+    plan = plan_file(tmp_path, "One,5,2,0\n")
+    certificate = tmp_path / "audit.json"
+    report = tmp_path / "audit.html"
+    report.write_bytes(b"Existing report")
+    replace = cli.os.replace
+
+    def fail_after_certificate(staged, destination):
+        if destination == report:
+            raise PermissionError("Simulated destination failure")
+        replace(staged, destination)
+
+    monkeypatch.setattr(cli.os, "replace", fail_after_certificate)
+    with pytest.raises(SystemExit) as exc:
+        main(["audit", str(plan), "--certificate", str(certificate), "--report", str(report)])
+    message = capsys.readouterr().err
+    assert exc.value.code == 2
+    assert str(report) in message
+    assert f"Already written: {certificate}" in message
+    assert read_certificate(certificate).strata[0].name == "One"
+    assert report.read_bytes() == b"Existing report"
+    assert set(tmp_path.iterdir()) == {plan, certificate, report}
+
+
+def test_text_only_compare_does_not_render_html(tmp_path, capsys, monkeypatch):
+    plan = plan_file(tmp_path, "One,5,2,0\n")
+    other = plan_file(tmp_path, "One,5,3,0\n", filename="other.csv")
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("Text-only comparison rendered HTML")
+
+    monkeypatch.setattr(cli, "render_report", fail_if_called)
+    assert main(["compare", str(plan), str(other)]) == 0
+    assert "Inspected: 3" in capsys.readouterr().out
+
+
+def test_failure_to_stage_second_output_cleans_first_temporary_file(tmp_path, capsys):
+    plan = plan_file(tmp_path, "One,5,2,0\n")
+    certificate = tmp_path / "audit.json"
+    certificate.write_bytes(b"Existing certificate")
+    blocker = tmp_path / "blocked"
+    blocker.write_bytes(b"Existing file")
+    report = blocker / "audit.html"
+
+    with pytest.raises(SystemExit) as exc:
+        main(["audit", str(plan), "--certificate", str(certificate), "--report", str(report)])
+
+    assert exc.value.code == 2
+    assert str(blocker) in capsys.readouterr().err
+    assert certificate.read_bytes() == b"Existing certificate"
+    assert set(tmp_path.iterdir()) == {plan, certificate, blocker}

@@ -13,6 +13,8 @@ class ReportHTML(HTMLParser):
         self.tags = []
         self.attributes = []
         self.rows = []
+        self.header_rows = []
+        self.in_header = False
         self.row = None
         self.cell = None
         self.feed(html)
@@ -20,6 +22,8 @@ class ReportHTML(HTMLParser):
     def handle_starttag(self, tag, attributes):
         self.tags.append(tag)
         self.attributes.extend(attributes)
+        if tag == "thead":
+            self.in_header = True
         if tag == "tr":
             self.row = []
         if tag in {"td", "th"}:
@@ -31,7 +35,11 @@ class ReportHTML(HTMLParser):
             self.cell = None
         if tag == "tr":
             self.rows.append(self.row)
+            if self.in_header:
+                self.header_rows.append(self.row)
             self.row = None
+        if tag == "thead":
+            self.in_header = False
 
     def handle_data(self, text):
         if self.cell is not None:
@@ -49,6 +57,9 @@ class ReportTests(unittest.TestCase):
         self.assertIn("40%", html)
         self.assertIn("30%", html)
         self.assertIn("95%", html)
+        self.assertIn("Primary sample allocation", html)
+        self.assertIn("Comparison sample allocation", html)
+        self.assertIn(["Stratum", "Units", "Primary / Comparison"], report.header_rows)
         self.assertIn(["North", "5", "4 / 3", "0 / 1"], report.rows)
         self.assertIn(["South", "5", "1 / 2", "4 / 2"], report.rows)
         self.assertEqual(report.tags.count("h1"), 1)
@@ -85,7 +96,10 @@ class ReportTests(unittest.TestCase):
         html = render_report(result)
 
         self.assertIn("99.9999999999% confidence", html)
-        self.assertIn("0.0000000001%", html)
+        self.assertRegex(
+            html, r'class="bound-edge">\s+<p class="edge-threshold">Risk threshold '
+            r'<strong>0\.0000000001%</strong>',
+        )
         self.assertIn("below alpha", html)
 
     def test_distinguishes_endpoints_that_round_to_the_same_probability(self):
@@ -106,4 +120,28 @@ class ReportTests(unittest.TestCase):
         html = render_report(primary, comparison=comparison, synthetic=True)
 
         self.assertIn("Synthetic warehouse data", html)
+        self.assertIn("Uneven sample allocation", html)
+        self.assertIn("Proportional sample allocation", html)
+        self.assertIn("Uneven coverage ", html)
+        self.assertIn("Proportional coverage ", html)
+        report = ReportHTML(html)
+        self.assertIn(["Stratum", "Units", "Uneven / Proportional"], report.header_rows)
+        self.assertIn(("scope", "colgroup"), report.attributes)
         self.assertNotIn("Synthetic warehouse data", render_report(primary, comparison=comparison))
+
+    def test_incompatible_comparisons_share_the_same_validation(self):
+        from lotbound.core import validate_comparison
+
+        primary = audit([Stratum("North", 10, 4)])
+        incompatible = (
+            audit([Stratum("South", 10, 5)]),
+            audit([Stratum("North", 11, 5)]),
+            audit([Stratum("North", 10, 5)], alpha="0.01"),
+        )
+        message = "Comparison requires the same strata, populations and confidence."
+        for comparison in incompatible:
+            with self.subTest(comparison=comparison):
+                with self.assertRaisesRegex(ValueError, message):
+                    validate_comparison(primary, comparison)
+                with self.assertRaisesRegex(ValueError, message):
+                    render_report(primary, comparison=comparison)
