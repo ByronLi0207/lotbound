@@ -51,14 +51,34 @@ def validate_comparison(primary: AuditResult, comparison: AuditResult) -> None:
         raise ValueError("Comparison requires the same strata, populations and confidence.")
 
 
-def _validated_strata(strata: Iterable[Stratum]) -> tuple[Stratum, ...]:
-    strata = tuple(islice(strata, MAX_STRATA + 1))
-    if not 1 <= len(strata) <= MAX_STRATA:
-        raise ValueError(f"provide between 1 and {MAX_STRATA} strata")
+class _StrataValidationError(ValueError):
+    """A validation error with indexes for sources that track input locations."""
 
-    names = set()
+    def __init__(self, message: str, index: Optional[int], previous_index: Optional[int]) -> None:
+        super().__init__(message)
+        self.index = index
+        self.previous_index = previous_index
+
+
+def _validated_strata(
+    strata: Iterable[Stratum], *, locate_errors: bool = False
+) -> tuple[Stratum, ...]:
+    """Validate complete designs, optionally retaining the indexes of invalid rows."""
+
+    def invalid(
+        message: str, index: Optional[int] = None, previous_index: Optional[int] = None
+    ) -> ValueError:
+        if locate_errors:
+            return _StrataValidationError(message, index, previous_index)
+        return ValueError(message)
+
+    count_message = f"provide between 1 and {MAX_STRATA} strata"
+    validated = []
+    names = {}
     population = 0
-    for stratum in strata:
+    for index, stratum in enumerate(islice(strata, MAX_STRATA + 1)):
+        if index == MAX_STRATA:
+            raise invalid(count_message, index)
         if not isinstance(stratum, Stratum):
             raise TypeError("each stratum must be a Stratum")
         name = stratum.name
@@ -68,19 +88,22 @@ def _validated_strata(strata: Iterable[Stratum]) -> tuple[Stratum, ...]:
             and name.isprintable()
             and name == name.strip()
         ):
-            raise ValueError("stratum names must be trimmed, printable and 1–64 characters long")
+            raise invalid("stratum names must be trimmed, printable and 1–64 characters long", index)
         if name in names:
-            raise ValueError(f"duplicate stratum name {name!r}")
-        names.add(name)
+            raise invalid(f"duplicate stratum name {name!r}", index, names[name])
+        names[name] = index
         if type(stratum.population) is not int or stratum.population < 1:
-            raise ValueError(f"population for {name!r} must be a positive integer")
+            raise invalid(f"population for {name!r} must be a positive integer", index)
         if type(stratum.sample) is not int or not 0 <= stratum.sample <= stratum.population:
-            raise ValueError(f"sample for {name!r} must be an integer between zero and its population")
+            raise invalid(f"sample for {name!r} must be an integer between zero and its population", index)
         population += stratum.population
+        if population > MAX_POPULATION:
+            raise invalid(f"total population may not exceed {MAX_POPULATION:,}", index)
+        validated.append(stratum)
 
-    if population > MAX_POPULATION:
-        raise ValueError(f"total population may not exceed {MAX_POPULATION:,}")
-    return strata
+    if not validated:
+        raise invalid(count_message)
+    return tuple(validated)
 
 
 def _validated_alpha(alpha: Union[Fraction, str]) -> Fraction:

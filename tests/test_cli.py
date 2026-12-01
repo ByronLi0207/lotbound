@@ -1,11 +1,12 @@
 import json
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
 
-from lotbound import cli
+from lotbound import Stratum, audit, cli
 from lotbound.cli import main
-from lotbound.exchange import read_certificate
+from lotbound.exchange import certificate_text, read_certificate
 
 
 HEADER = "stratum,population,sample,exceptions\n"
@@ -241,3 +242,105 @@ def test_failure_to_stage_second_output_cleans_first_temporary_file(tmp_path, ca
     assert str(blocker) in capsys.readouterr().err
     assert certificate.read_bytes() == b"Existing certificate"
     assert set(tmp_path.iterdir()) == {plan, certificate, blocker}
+
+
+def test_audit_rejects_output_hardlinked_to_its_input(tmp_path, capsys):
+    plan = plan_file(tmp_path, "One,5,2,0\n")
+    alias = tmp_path / "report.html"
+    cli.os.link(plan, alias)
+    original = plan.read_bytes()
+
+    with pytest.raises(SystemExit) as exc:
+        main(["audit", str(plan), "--report", str(alias)])
+
+    assert exc.value.code == 2
+    assert "distinct" in capsys.readouterr().err
+    assert alias.samefile(plan)
+    assert plan.read_bytes() == original
+
+
+def test_compare_protects_the_plan_when_an_output_differs_only_by_case(tmp_path, capsys):
+    plan = plan_file(tmp_path, "One,5,2,0\n", filename="Plan.csv")
+    other = plan_file(tmp_path, "One,5,3,0\n", filename="other.csv")
+    alias = tmp_path / "PLAN.CSV"
+    original = plan.read_bytes()
+    args = ["compare", str(plan), str(other), "--report", str(alias)]
+
+    if alias.exists():
+        with pytest.raises(SystemExit) as exc:
+            main(args)
+        assert exc.value.code == 2
+        assert "distinct" in capsys.readouterr().err
+    else:
+        assert main(args) == 0
+        assert alias.read_text(encoding="utf-8").startswith("<!doctype html>")
+    assert plan.read_bytes() == original
+
+
+def test_output_names_that_differ_in_case_follow_the_filesystem(tmp_path, capsys):
+    plan = plan_file(tmp_path, "One,5,2,0\n")
+    certificate = tmp_path / "audit.txt"
+    report = tmp_path / "Audit.txt"
+    probe = tmp_path / "Probe"
+    probe.touch()
+    insensitive = (tmp_path / "PROBE").exists()
+    probe.unlink()
+    args = ["audit", str(plan), "--certificate", str(certificate), "--report", str(report)]
+
+    if insensitive:
+        with pytest.raises(SystemExit) as exc:
+            main(args)
+        assert exc.value.code == 2
+        assert "distinct" in capsys.readouterr().err
+        assert set(tmp_path.iterdir()) == {plan}
+    else:
+        assert main(args) == 0
+        assert read_certificate(certificate).upper.total == 3
+        assert report.read_text(encoding="utf-8").startswith("<!doctype html>")
+
+
+def test_existing_output_aliases_are_rejected_without_replacement(tmp_path, capsys):
+    plan = plan_file(tmp_path, "One,5,2,0\n")
+    certificate = tmp_path / "audit.json"
+    report = tmp_path / "audit.html"
+    certificate.write_bytes(b"Existing output")
+    cli.os.link(certificate, report)
+
+    with pytest.raises(SystemExit) as exc:
+        main(["audit", str(plan), "--certificate", str(certificate), "--report", str(report)])
+
+    assert exc.value.code == 2
+    assert "distinct" in capsys.readouterr().err
+    assert certificate.samefile(report)
+    assert certificate.read_bytes() == b"Existing output"
+
+
+def test_verify_accepts_and_prints_the_exact_risk_fraction(tmp_path, capsys):
+    certificate = tmp_path / "audit.json"
+    result = audit([Stratum("One", 5, 2)], Fraction(1, 3))
+    certificate.write_text(certificate_text(result), encoding="utf-8")
+
+    assert main(["verify", str(certificate), "--alpha", "2/6"]) == 0
+    assert "exactly 1/3" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as exc:
+        main(["verify", str(certificate), "--alpha", "1/2"])
+    assert exc.value.code == 2
+    assert "expected alpha" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("alpha", ["1/0", "1/1", "0/7", "3/2", "1 / 3", "1/1000000000000000000"])
+def test_verify_rejects_unbounded_or_invalid_rational_alpha(tmp_path, capsys, alpha):
+    with pytest.raises(SystemExit) as exc:
+        main(["verify", str(tmp_path / "missing.json"), "--alpha", alpha])
+    assert exc.value.code == 2
+    assert "alpha" in capsys.readouterr().err
+
+
+def test_verify_displays_very_large_stored_fractions_exactly(tmp_path, capsys):
+    certificate = tmp_path / "audit.json"
+    denominator = 2 ** 1100
+    result = audit([Stratum("One", 5, 2)], Fraction(1, denominator))
+    certificate.write_text(certificate_text(result), encoding="utf-8")
+
+    assert main(["verify", str(certificate)]) == 0
+    assert f"exactly 0x1/{denominator:#x}" in capsys.readouterr().out

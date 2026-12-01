@@ -6,9 +6,17 @@ import re
 from fractions import Fraction
 from io import StringIO
 from pathlib import Path
-from typing import Optional, TextIO
+from typing import Iterator, Optional, TextIO
 
-from .core import MAX_STRATA, AuditResult, Stratum, Witness, verify
+from .core import (
+    MAX_STRATA,
+    AuditResult,
+    Stratum,
+    Witness,
+    _StrataValidationError,
+    _validated_strata,
+    verify,
+)
 
 
 _PLAN_HEADER = ["stratum", "population", "sample", "exceptions"]
@@ -27,16 +35,15 @@ def _read_text(path: Path, limit: int) -> str:
 def read_plan(stream: TextIO) -> tuple[Stratum, ...]:
     """Read four required CSV columns and require zero reported exceptions."""
     reader = csv.reader(stream, strict=True)
-    try:
-        if next(reader, None) != _PLAN_HEADER:
-            raise ValueError("CSV header must be stratum,population,sample,exceptions.")
-        strata = []
+    lines = []
+
+    def rows() -> Iterator[Stratum]:
+        next_line = reader.line_num + 1
         for row in reader:
+            line = next_line
+            next_line = reader.line_num + 1
             if not row:
                 continue
-            line = reader.line_num
-            if len(strata) == MAX_STRATA:
-                raise ValueError(f"A plan can contain at most {MAX_STRATA} strata.")
             if len(row) != len(_PLAN_HEADER):
                 raise ValueError(f"CSV line {line}: expected four fields.")
             name, *counts = row
@@ -45,10 +52,21 @@ def read_plan(stream: TextIO) -> tuple[Stratum, ...]:
             population, sample, exceptions = (int(count) for count in counts)
             if exceptions != 0:
                 raise ValueError(f"CSV line {line}: every stratum must report zero exceptions.")
-            strata.append(Stratum(name.strip(), population, sample))
+            lines.append(line)
+            yield Stratum(name.strip(), population, sample)
+
+    try:
+        if next(reader, None) != _PLAN_HEADER:
+            raise ValueError("CSV header must be stratum,population,sample,exceptions.")
+        return _validated_strata(rows(), locate_errors=True)
+    except _StrataValidationError as error:
+        location = "CSV plan" if error.index is None else f"CSV line {lines[error.index]}"
+        detail = str(error)
+        if error.previous_index is not None:
+            detail += f" (first appeared on line {lines[error.previous_index]})"
+        raise ValueError(f"{location}: {detail}.") from None
     except csv.Error as error:
         raise ValueError(f"Invalid CSV at line {reader.line_num}: {error}.") from None
-    return tuple(strata)
 
 
 def read_plan_file(path: Path) -> tuple[Stratum, ...]:

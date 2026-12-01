@@ -19,6 +19,21 @@ def brute_probability(strata, allocation):
     return probability
 
 
+def brute_maximum_by_total(strata):
+    best = [Fraction(0)] * (1 + sum(s.population for s in strata))
+    for allocation in itertools.product(*(range(s.population + 1) for s in strata)):
+        total = sum(allocation)
+        best[total] = max(best[total], brute_probability(strata, allocation))
+    return best
+
+
+def tiny_designs():
+    sizes = [(population, n) for population in range(1, 5) for n in range(population + 1)]
+    designs = itertools.chain(itertools.product(sizes, repeat=2), [((3, 2), (4, 1), (2, 0))])
+    for design in designs:
+        yield tuple(Stratum(str(i), population, n) for i, (population, n) in enumerate(design))
+
+
 def brute_two_strata_maximum(strata, defects):
     first, second = strata
     denominator = math.comb(first.population, first.sample) * math.comb(second.population, second.sample)
@@ -32,16 +47,9 @@ def brute_two_strata_maximum(strata, defects):
 
 class WorstCaseTests(unittest.TestCase):
     def test_worst_case_matches_exhaustive_allocations(self):
-        sizes = [(population, n) for population in range(1, 5) for n in range(population + 1)]
-        designs = itertools.chain(itertools.product(sizes, repeat=2), [((3, 2), (4, 1), (2, 0))])
-        for design in designs:
-            strata = tuple(Stratum(str(i), population, n) for i, (population, n) in enumerate(design))
-            best = [Fraction(0)] * (1 + sum(s.population for s in strata))
-            for allocation in itertools.product(*(range(s.population + 1) for s in strata)):
-                total = sum(allocation)
-                best[total] = max(best[total], brute_probability(strata, allocation))
-            for defects, maximum in enumerate(best):
-                with self.subTest(design=design, defects=defects):
+        for strata in tiny_designs():
+            for defects, maximum in enumerate(brute_maximum_by_total(strata)):
+                with self.subTest(strata=strata, defects=defects):
                     actual = worst_case(iter(strata), defects)
                     self.assertEqual(actual.total, defects)
                     self.assertEqual(actual.probability, maximum)
@@ -60,6 +68,24 @@ class WorstCaseTests(unittest.TestCase):
 
 
 class AuditTests(unittest.TestCase):
+    def test_tiny_designs_match_both_exact_cutoff_witnesses(self):
+        for strata in tiny_designs():
+            probabilities = brute_maximum_by_total(strata)
+            nominal_risks = {Fraction(1, 20), Fraction(1, 3), Fraction(1, 2)}
+            tie_risks = {probability for probability in probabilities if 0 < probability < 1}
+            for alpha in sorted(nominal_risks | tie_risks):
+                with self.subTest(strata=strata, alpha=alpha):
+                    upper = max(total for total, p in enumerate(probabilities) if p > alpha)
+                    result = audit(strata, alpha)
+                    self.assertEqual(result.upper.total, upper)
+                    self.assertEqual(result.upper.probability, probabilities[upper])
+                    if upper + 1 == len(probabilities):
+                        self.assertIsNone(result.first_excluded)
+                    else:
+                        self.assertIsNotNone(result.first_excluded)
+                        self.assertEqual(result.first_excluded.total, upper + 1)
+                        self.assertEqual(result.first_excluded.probability, probabilities[upper + 1])
+
     def test_published_hypergeometric_examples(self):
         # Gross and Frankel (1988), section III, p. 725.
         # https://www.asasrms.org/Proceedings/papers/1988_134.pdf
