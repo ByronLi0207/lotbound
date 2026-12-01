@@ -10,6 +10,7 @@ uv run --locked pytest -q
 uv run --locked python scripts/scan_release.py
 
 uv run --locked lotbound demo --output build/ci-demo
+cmp build/ci-demo/report.html assets/warehouse-report.html
 for design in uneven balanced; do
   uv run --locked lotbound verify "build/ci-demo/$design.json" --alpha 0.05 \
     --plan "src/lotbound/data/warehouse-$design.csv"

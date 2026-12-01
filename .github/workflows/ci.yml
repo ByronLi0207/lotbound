@@ -1,4 +1,4 @@
-name: Linux tests and package
+name: Tests and package
 on:
   push:
   pull_request:
@@ -8,14 +8,23 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    runs-on: ubuntu-24.04-arm
+  linux:
+    name: Linux on ${{ matrix.runner }} with Python ${{ matrix.python }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        python: ["3.9", "3.12", "3.14"]
+        include:
+          - runner: ubuntu-24.04-arm
+            python: "3.9"
+          - runner: ubuntu-24.04-arm
+            python: "3.12"
+          - runner: ubuntu-24.04-arm
+            python: "3.14"
+          - runner: ubuntu-24.04
+            python: "3.12"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,3 +37,72 @@ jobs:
         env:
           UV_PYTHON: ${{ matrix.python }}
         run: bash scripts/ci.sh
+
+  r-reference:
+    name: Independent R reference with R 4.5.2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+        with:
+          r-version: "4.5.2"
+      - name: Regenerate and compare the independent R fixture
+        run: Rscript --vanilla scripts/verify_r_reference.R
+
+  windows-wheel:
+    name: Windows wheel smoke with Python 3.12
+    runs-on: windows-2025
+    timeout-minutes: 10
+    env:
+      UV_PYTHON: "3.12"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.11.26"
+      - name: Build, scan, install and reproduce the wheel demo
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          uv lock --check
+          uv build --no-sources --out-dir build/ci-dist
+          $wheels = @(Get-ChildItem build/ci-dist -Filter '*.whl' -File)
+          $sdists = @(Get-ChildItem build/ci-dist -Filter '*.tar.gz' -File)
+          if ($wheels.Count -ne 1 -or $sdists.Count -ne 1) {
+            throw 'Expected exactly one wheel and one source archive.'
+          }
+          $wheel = $wheels[0].FullName
+          $sdist = $sdists[0].FullName
+          uv run --locked --no-dev python scripts/scan_release.py --archives $wheel $sdist
+          uv run --locked --no-dev lotbound demo --output build/ci-demo
+          uv venv --clear build/ci-wheel-venv
+          uv pip install --python build/ci-wheel-venv/Scripts/python.exe --no-index --no-deps $wheel
+          Push-Location build
+          try {
+            & .\ci-wheel-venv\Scripts\lotbound.exe demo --output ci-wheel-demo
+            foreach ($design in 'uneven', 'balanced') {
+              $plan = "../src/lotbound/data/warehouse-$design.csv"
+              & .\ci-wheel-venv\Scripts\lotbound.exe verify "ci-wheel-demo/$design.json" --alpha 0.05 --plan $plan
+            }
+          } finally {
+            Pop-Location
+          }
+          foreach ($file in 'report.html', 'uneven.json', 'balanced.json') {
+            $sourceHash = (Get-FileHash "build/ci-demo/$file" -Algorithm SHA256).Hash
+            $wheelHash = (Get-FileHash "build/ci-wheel-demo/$file" -Algorithm SHA256).Hash
+            if ($sourceHash -ne $wheelHash) {
+              throw "Source and wheel output differs for $file."
+            }
+          }
+          $trackedHash = (Get-FileHash assets/warehouse-report.html -Algorithm SHA256).Hash
+          $freshHash = (Get-FileHash build/ci-demo/report.html -Algorithm SHA256).Hash
+          if ($trackedHash -ne $freshHash) {
+            throw 'Fresh demo HTML differs from the tracked report.'
+          }
+          Write-Host 'Source and wheel demo artifacts are identical.'
