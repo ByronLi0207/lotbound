@@ -1,0 +1,182 @@
+import itertools
+import math
+import unittest
+from dataclasses import replace
+from fractions import Fraction
+
+from lotbound.core import AuditResult, Stratum, Witness, audit, verify, worst_case
+
+
+def brute_probability(strata, allocation):
+    probability = Fraction(1)
+    for stratum, defects in zip(strata, allocation):
+        # Enumerate the possible samples from a fixed set of defect locations.
+        avoided = sum(
+            all(item >= defects for item in sample)
+            for sample in itertools.combinations(range(stratum.population), stratum.sample)
+        )
+        probability *= Fraction(avoided, math.comb(stratum.population, stratum.sample))
+    return probability
+
+
+def brute_two_strata_maximum(strata, defects):
+    first, second = strata
+    denominator = math.comb(first.population, first.sample) * math.comb(second.population, second.sample)
+    numerator = max(
+        math.comb(first.population - left, first.sample)
+        * math.comb(second.population - (defects - left), second.sample)
+        for left in range(defects + 1)
+    )
+    return Fraction(numerator, denominator)
+
+
+class WorstCaseTests(unittest.TestCase):
+    def test_worst_case_matches_exhaustive_allocations(self):
+        sizes = [(population, n) for population in range(1, 5) for n in range(population + 1)]
+        designs = itertools.chain(itertools.product(sizes, repeat=2), [((3, 2), (4, 1), (2, 0))])
+        for design in designs:
+            strata = tuple(Stratum(str(i), population, n) for i, (population, n) in enumerate(design))
+            best = [Fraction(0)] * (1 + sum(s.population for s in strata))
+            for allocation in itertools.product(*(range(s.population + 1) for s in strata)):
+                total = sum(allocation)
+                best[total] = max(best[total], brute_probability(strata, allocation))
+            for defects, maximum in enumerate(best):
+                with self.subTest(design=design, defects=defects):
+                    actual = worst_case(iter(strata), defects)
+                    self.assertEqual(actual.total, defects)
+                    self.assertEqual(actual.probability, maximum)
+                    self.assertEqual(brute_probability(strata, actual.defects), maximum)
+
+    def test_equal_increments_use_input_order(self):
+        strata = (Stratum("first", 5, 1), Stratum("second", 10, 2))
+        self.assertEqual(worst_case(strata, 1), Witness((1, 0), Fraction(4, 5)))
+        self.assertEqual(worst_case(strata, 2), Witness((1, 1), Fraction(16, 25)))
+
+    def test_invalid_defect_counts_are_rejected(self):
+        strata = (Stratum("lot", 10, 4),)
+        for count in (-1, 11, 0.0, True):
+            with self.subTest(count=count), self.assertRaises((ValueError, TypeError)):
+                worst_case(strata, count)
+
+
+class AuditTests(unittest.TestCase):
+    def test_published_hypergeometric_examples(self):
+        # Gross and Frankel (1988), section III, p. 725.
+        # https://www.asasrms.org/Proceedings/papers/1988_134.pdf
+        # At D=28 for (100, 500), the exact maximum is 0.0501405436584... .
+        # The printed limit of 28 is the last retained count for this design.
+        for samples, excluded in (((200, 400), 14), ((100, 500), 29)):
+            strata = (Stratum("A", 1000, samples[0]), Stratum("B", 2000, samples[1]))
+            with self.subTest(samples=samples):
+                result = audit(strata)
+                self.assertEqual(result.upper.total, excluded - 1)
+                self.assertEqual(result.first_excluded.total, excluded)
+                self.assertEqual(result.upper.probability, brute_two_strata_maximum(strata, excluded - 1))
+                self.assertEqual(result.first_excluded.probability, brute_two_strata_maximum(strata, excluded))
+                self.assertTrue(verify(result))
+
+    def test_coverage_for_all_tiny_population_defect_allocations(self):
+        for design in (((1, 0), (3, 2)), ((3, 1), (4, 2)), ((3, 3), (2, 0))):
+            strata = tuple(Stratum(str(i), population, n) for i, (population, n) in enumerate(design))
+            for alpha in (Fraction(1, 20), Fraction(1, 3), Fraction(1, 2)):
+                result = audit(strata, alpha)
+                # Reporting the population total for any nonzero finding makes undercoverage
+                # possible only for the all-zero sample. Its probability is counted directly.
+                for allocation in itertools.product(*(range(s.population + 1) for s in strata)):
+                    with self.subTest(design=design, alpha=alpha, allocation=allocation):
+                        if sum(allocation) > result.upper.total:
+                            self.assertLessEqual(brute_probability(strata, allocation), alpha)
+
+    def test_exact_alpha_equality_excludes_count(self):
+        result = audit([Stratum("lot", 4, 1)], "0.5")
+        self.assertEqual(result.upper, Witness((1,), Fraction(3, 4)))
+        self.assertEqual(result.first_excluded, Witness((2,), Fraction(1, 2)))
+        self.assertTrue(verify(result))
+
+    def test_unsampled_strata_receive_defects_until_capacity(self):
+        strata = (Stratum("sampled", 4, 1), Stratum("unreviewed", 3, 0))
+        result = audit(strata, Fraction(1, 2))
+        self.assertEqual(result.upper, Witness((1, 3), Fraction(3, 4)))
+        self.assertEqual(result.first_excluded, Witness((2, 3), Fraction(1, 2)))
+        self.assertTrue(verify(result))
+
+    def test_no_sample_yields_population_as_upper_bound(self):
+        strata = (Stratum("first", 100, 0), Stratum("second", 900, 0))
+        result = audit(strata)
+        self.assertEqual(result.upper, Witness((100, 900), Fraction(1)))
+        self.assertIsNone(result.first_excluded)
+        self.assertTrue(verify(result))
+
+    def test_census_has_zero_upper_bound(self):
+        strata = (Stratum("first", 2, 2), Stratum("second", 1, 1))
+        result = audit(strata)
+        self.assertEqual(result.upper, Witness((0, 0), Fraction(1)))
+        self.assertEqual(result.first_excluded.probability, 0)
+        self.assertEqual(result.first_excluded.total, 1)
+        self.assertTrue(verify(result))
+
+    def test_sparse_million_unit_lot_at_minimum_documented_alpha(self):
+        result = audit((Stratum("lot", 1_000_000, 1),), "1e-12")
+        self.assertEqual(result.upper, Witness((999_999,), Fraction(1, 1_000_000)))
+        self.assertEqual(result.first_excluded, Witness((1_000_000,), Fraction(0)))
+        self.assertTrue(verify(result))
+
+    def test_rejects_invalid_alpha(self):
+        strata = (Stratum("lot", 4, 1),)
+        for alpha in (0.05, Fraction(0), Fraction(1), Fraction(-1, 2), "invalid", "1/0"):
+            with self.subTest(alpha=alpha), self.assertRaises((ValueError, TypeError)):
+                audit(strata, alpha)
+
+    def test_rejects_invalid_strata(self):
+        cases = [
+            (),
+            (Stratum("lot", 0, 0),),
+            (Stratum("lot", 4, 5),),
+            (Stratum("lot", 4, -1),),
+            (Stratum("lot", 4, False),),
+            (Stratum("lot", 4.0, 0),),
+            (Stratum("lot", 1_000_000, 1), Stratum("second", 1, 0)),
+            (Stratum("lot", 4, 1), Stratum("lot", 3, 1)),
+            (Stratum("", 4, 1),),
+            (Stratum(" lot", 4, 1),),
+            (Stratum("line\nbreak", 4, 1),),
+            (Stratum("a" * 65, 4, 1),),
+            tuple(Stratum(str(i), 1, 0) for i in range(129)),
+        ]
+        for strata in cases:
+            with self.subTest(strata=strata), self.assertRaises((ValueError, TypeError)):
+                audit(strata)
+
+
+class VerificationTests(unittest.TestCase):
+    def test_rejects_suboptimal_witness_even_with_right_probability(self):
+        strata = (Stratum("heavily sampled", 4, 3), Stratum("lightly sampled", 4, 1))
+        result = audit(strata, Fraction(1, 2))
+        self.assertEqual(result, AuditResult(strata, Fraction(1, 2), Witness((0, 1), Fraction(3, 4)), Witness((0, 2), Fraction(1, 2))))
+        # The substituted allocation has the correct joint probability and lies below alpha,
+        # but fails to maximize the joint probability at the excluded total.
+        forged = replace(result, first_excluded=Witness((1, 1), Fraction(3, 16)))
+        self.assertFalse(verify(forged))
+
+    def test_rejects_inconsistent_and_nonadjacent_witnesses(self):
+        strata = (Stratum("lot", 4, 1),)
+        result = audit(strata, Fraction(1, 2))
+        for forged in (
+            replace(result, upper=Witness((1,), Fraction(7, 8))),
+            replace(result, upper=Witness((1,), 0.75)),
+            replace(result, upper=Witness((1, 0), Fraction(3, 4))),
+            replace(result, upper=Witness((True,), Fraction(3, 4))),
+            replace(result, first_excluded=Witness((3,), Fraction(1, 4))),
+            replace(result, first_excluded=None),
+            replace(result, alpha=Fraction(3, 4)),
+            replace(result, alpha=0.5),
+            replace(result, strata=(Stratum("lot", -1, 0),)),
+        ):
+            with self.subTest(forged=forged):
+                self.assertFalse(verify(forged))
+
+    def test_accepts_tied_extremal_allocation(self):
+        strata = (Stratum("first", 4, 1), Stratum("second", 4, 1))
+        result = audit(strata, Fraction(2, 3))
+        alternative = replace(result, upper=Witness((0, 1), Fraction(3, 4)))
+        self.assertTrue(verify(alternative))
