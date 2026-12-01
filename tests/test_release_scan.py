@@ -125,6 +125,17 @@ def test_scans_commit_messages_and_real_identity_fields(repo):
     assert credential() not in (result.stdout + result.stderr)
 
 
+@pytest.mark.parametrize("separator", ["/", "\\"])
+@pytest.mark.parametrize("directory", ["Users", "users"])
+def test_scans_windows_home_paths_using_either_separator(repo, separator, directory):
+    private_path = separator.join(("C:", directory, "SyntheticAccount", "item.txt"))
+    stage(repo, "sample.txt", private_path.encode())
+    result = scan(repo)
+    assert result.returncode == 1
+    assert counts(result, "Local path matches") == 1
+    assert private_path not in (result.stdout + result.stderr)
+
+
 def test_shallow_clone_cannot_pass_full_history_scan(repo, tmp_path_factory):
     stage(repo, "sample.txt", b"Contents")
     commit(repo)
@@ -149,12 +160,14 @@ def png_with_metadata():
     )
 
 
-def write_sdist(path, names_and_contents, *, owner=""):
+def write_sdist(path, names_and_contents, **metadata):
     with tarfile.open(path, "w:gz") as archive:
         for name, contents in names_and_contents:
             member = tarfile.TarInfo(name)
             member.size = len(contents)
-            member.uname = owner
+            member.uname = member.gname = "root"
+            for key, value in metadata.items():
+                setattr(member, key, value)
             archive.addfile(member, io.BytesIO(contents))
 
 
@@ -193,12 +206,28 @@ def test_clean_archives_pass_and_png_metadata_is_rejected(tmp_path):
 def test_sdist_owner_metadata_is_scanned(tmp_path, monkeypatch):
     sdist = tmp_path / "dummy-0.1.0.tar.gz"
     private_owner = "Local" + "AccountMarker"
-    write_sdist(sdist, [("dummy-0.1.0/README.md", b"Clean")], owner=private_owner)
+    write_sdist(sdist, [("dummy-0.1.0/README.md", b"Clean")], uname=private_owner)
     monkeypatch.setenv("LOTBOUND_PRIVATE_TERMS", private_owner)
     result = scan(tmp_path, "--archives", sdist)
     assert result.returncode == 1
     assert counts(result, "Private term matches") == 1
     assert private_owner not in (result.stdout + result.stderr)
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"uid": 501}, {"gid": 20}, {"uname": ""}, {"gname": "wheel"},
+        {"uid": 501, "pax_headers": {"uid": "0"}},
+        {"pax_headers": {"gname": "root"}},
+    ],
+)
+def test_sdist_rejects_nonneutral_ids_names_and_pax_overrides(tmp_path, metadata):
+    sdist = tmp_path / "dummy-0.1.0.tar.gz"
+    write_sdist(sdist, [("dummy-0.1.0/README.md", b"Clean")], **metadata)
+    result = scan(tmp_path, "--archives", sdist)
+    assert result.returncode == 1
+    assert counts(result, "Binary policy violations") == 1
 
 
 def test_wheel_rejects_data_in_directory_member(tmp_path):

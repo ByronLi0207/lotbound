@@ -21,7 +21,7 @@ CJK = re.compile(
     r"\u3400-\u4dbf\u4e00-\u9fff\ua960-\ua97f\uac00-\ud7ff\uf900-\ufaff"
     r"\ufe30-\ufe4f\uff65-\uff9f\U0001b000-\U0001b2ff\U00020000-\U000323af]"
 )
-LOCAL_PATH = re.compile(r"/" + r"(?:Users|home)/|[A-Za-z]:\\Users\\")
+LOCAL_PATH = re.compile(r"(?i:[A-Z]:[\\/]Users[\\/])|/" + r"(?:Users|home)/")
 EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b", re.ASCII)
 PLACEHOLDER_EMAIL = "noreply" + "@example.com"
 CREDENTIALS = re.compile(
@@ -41,6 +41,7 @@ MAX_ARCHIVE_BYTES = 16 * 1024 * 1024
 MAX_MEMBER_BYTES = 16 * 1024 * 1024
 MAX_EXPANDED_BYTES = 64 * 1024 * 1024
 MAX_MEMBERS = 1024
+TAR_OWNER_FIELDS = {"uid", "gid", "uname", "gname"}
 BINARY = "Binary policy violations"
 CATEGORIES = (
     "CJK characters", "Local path matches", "Email matches", "Private term matches",
@@ -291,6 +292,11 @@ def scan_sdist(scanner: Scanner, label: str, path: Path) -> None:
                 raise ScanError("Source archive exceeds its member or size limit.")
             scan_member_name(scanner, item, member.name)
             scanner.text(item, member.uname + "\n" + member.gname)
+            if (
+                (member.uid, member.gid, member.uname, member.gname) != (0, 0, "root", "root")
+                or not TAR_OWNER_FIELDS.isdisjoint(member.pax_headers)
+            ):
+                scanner.record(item, BINARY)
             for key, value in member.pax_headers.items():
                 if key != "path":  # The member name already covers this value.
                     scanner.text(item, key + "\n" + value)
