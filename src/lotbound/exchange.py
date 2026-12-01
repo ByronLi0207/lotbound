@@ -1,0 +1,148 @@
+"""Read inspection plans and exchange versioned, exact audit certificates."""
+
+import csv
+import json
+import re
+from fractions import Fraction
+from io import StringIO
+from pathlib import Path
+from typing import Optional, TextIO
+
+from .core import MAX_STRATA, AuditResult, Stratum, Witness, verify
+
+
+_PLAN_HEADER = ["stratum", "population", "sample", "exceptions"]
+_CSV_BYTES = 128 * 1024
+_CERTIFICATE_BYTES = 2 * 1024 * 1024
+
+
+def _read_text(path: Path, limit: int) -> str:
+    with path.open("rb") as source:
+        content = source.read(limit + 1)
+    if len(content) > limit:
+        raise ValueError(f"File exceeds the {limit:,}-byte limit.")
+    return content.decode("utf-8-sig")
+
+
+def read_plan(stream: TextIO) -> tuple[Stratum, ...]:
+    """Read four required CSV columns and require zero reported exceptions."""
+    reader = csv.reader(stream, strict=True)
+    try:
+        if next(reader, None) != _PLAN_HEADER:
+            raise ValueError("CSV header must be stratum,population,sample,exceptions.")
+        strata = []
+        for row in reader:
+            if not row:
+                continue
+            line = reader.line_num
+            if len(strata) == MAX_STRATA:
+                raise ValueError(f"A plan can contain at most {MAX_STRATA} strata.")
+            if len(row) != len(_PLAN_HEADER):
+                raise ValueError(f"CSV line {line}: expected four fields.")
+            name, *counts = row
+            if any(re.fullmatch(r"[0-9]{1,7}", count.strip()) is None for count in counts):
+                raise ValueError(f"CSV line {line}: use nonnegative integer counts.")
+            population, sample, exceptions = (int(count) for count in counts)
+            if exceptions != 0:
+                raise ValueError(f"CSV line {line}: every stratum must report zero exceptions.")
+            strata.append(Stratum(name.strip(), population, sample))
+    except csv.Error as error:
+        raise ValueError(f"Invalid CSV at line {reader.line_num}: {error}.") from None
+    return tuple(strata)
+
+
+def read_plan_file(path: Path) -> tuple[Stratum, ...]:
+    return read_plan(StringIO(_read_text(path, _CSV_BYTES), newline=""))
+
+
+def _fraction_record(value: Fraction) -> dict:
+    return {
+        "numerator_hex": format(value.numerator, "x"),
+        "denominator_hex": format(value.denominator, "x"),
+    }
+
+
+def _witness_record(witness: Optional[Witness]) -> Optional[dict]:
+    if witness is None:
+        return None
+    return {
+        "defects": list(witness.defects),
+        "probability": _fraction_record(witness.probability),
+    }
+
+
+def certificate_text(result: AuditResult) -> str:
+    payload = {
+        "schema_version": 1,
+        "alpha": _fraction_record(result.alpha),
+        "strata": [
+            {"name": item.name, "population": item.population, "sample": item.sample}
+            for item in result.strata
+        ],
+        "upper": _witness_record(result.upper),
+        "first_excluded": _witness_record(result.first_excluded),
+    }
+    return json.dumps(payload, ensure_ascii=True, indent=2) + "\n"
+
+
+def _unique_keys(pairs: list) -> dict:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Certificate has a duplicate JSON key.")
+        result[key] = value
+    return result
+
+
+def _record(value: object, *keys: str) -> dict:
+    if not isinstance(value, dict) or value.keys() != set(keys):
+        raise ValueError("Certificate fields do not match schema version 1.")
+    return value
+
+
+def _parse_fraction(value: object) -> Fraction:
+    record = _record(value, "numerator_hex", "denominator_hex")
+    digits = [record["numerator_hex"], record["denominator_hex"]]
+    if any(not isinstance(part, str) or re.fullmatch(r"0|[1-9a-f][0-9a-f]*", part) is None
+           for part in digits):
+        raise ValueError("Certificate fractions must use lowercase hexadecimal integers.")
+    numerator, denominator = (int(part, 16) for part in digits)
+    if denominator == 0:
+        raise ValueError("Certificate fractions require a positive denominator.")
+    fraction = Fraction(numerator, denominator)
+    if fraction.numerator != numerator or fraction.denominator != denominator:
+        raise ValueError("Certificate fractions must be reduced.")
+    return fraction
+
+
+def _parse_witness(value: object) -> Witness:
+    record = _record(value, "defects", "probability")
+    defects = record["defects"]
+    if not isinstance(defects, list) or len(defects) > MAX_STRATA:
+        raise ValueError("Certificate witness has invalid defect counts.")
+    return Witness(tuple(defects), _parse_fraction(record["probability"]))
+
+
+def read_certificate(path: Path) -> AuditResult:
+    """Read and independently check an audit certificate."""
+    try:
+        payload = json.loads(_read_text(path, _CERTIFICATE_BYTES), object_pairs_hook=_unique_keys)
+    except (json.JSONDecodeError, RecursionError) as error:
+        raise ValueError("Invalid certificate JSON.") from error
+    record = _record(payload, "schema_version", "alpha", "strata", "upper", "first_excluded")
+    version = record["schema_version"]
+    if type(version) is not int or version != 1:
+        raise ValueError("Unsupported certificate schema version.")
+    strata = record["strata"]
+    if not isinstance(strata, list) or not 1 <= len(strata) <= MAX_STRATA:
+        raise ValueError("Certificate has invalid strata.")
+    first_excluded = record["first_excluded"]
+    result = AuditResult(
+        tuple(Stratum(**_record(item, "name", "population", "sample")) for item in strata),
+        _parse_fraction(record["alpha"]),
+        _parse_witness(record["upper"]),
+        None if first_excluded is None else _parse_witness(first_excluded),
+    )
+    if not verify(result):
+        raise ValueError("Certificate failed its allocation, probability or risk check.")
+    return result

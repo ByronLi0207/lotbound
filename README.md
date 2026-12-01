@@ -1,0 +1,90 @@
+# LotBound
+
+LotBound computes an exact finite-population upper bound after a stratified random inspection finds zero exceptions.
+
+![LotBound report showing 95% upper bounds of 776 and 147 exceptions for two 200-item warehouse sampling plans.](assets/warehouse-report.png)
+
+Both plans inspect **200 of 10,000** units in a synthetic warehouse. The uneven plan leaves **776** exceptions within the 95% upper bound. A proportional allocation of the same effort lowers the bound to **147**. Under the uneven plan, placing all 776 exceptions in Returns has a **5.000200%** chance of producing zero findings. With 777 exceptions, even the most favorable placement misses them all less than 5% of the time.
+
+| Sampling allocation | Upper count | First excluded count | Worst-case miss chance at first excluded count |
+| --- | ---: | ---: | ---: |
+| Uneven | 776 (7.76%) | 777 | 4.955556% |
+| Proportional | 147 (1.47%) | 148 | 4.919499% |
+
+If your samples have fixed quotas by batch, site, or warehouse zone, the chance of missing every exception depends on where the exceptions are. LotBound maximizes that chance over all allowed placements, then returns the cutoff and an allocation that attains it. You can share the exact calculation as a JSON certificate or show the sampling coverage and allocation in an offline HTML report.
+
+## Quick start
+
+From the repository root, run the bundled demo with **Python 3.9 or newer**.
+
+```sh
+PYTHONPATH=src python3 -m lotbound demo
+```
+
+Open `build/report.html` in a browser. The same command writes `build/uneven.json` and `build/balanced.json`. The demo requires no runtime packages, network access, or credentials. The bundled CSVs are synthetic, created for this project, and distributed under its MIT license.
+
+To install the command into the project's virtual environment with [uv](https://docs.astral.sh/uv/), run `uv sync --locked --no-dev`, then use `uv run --no-dev lotbound` as shown below. An installed wheel also provides the `lotbound` command and both demo plans.
+
+## Use your own inspection
+
+Prepare a UTF-8 CSV containing one row per stratum. Enter zero in the `exceptions` column after a zero-finding inspection. Set `sample` to zero for an unsampled stratum and include it in the population.
+
+```csv
+stratum,population,sample,exceptions
+Front,5,4,0
+Back,5,1,0
+```
+
+Save this as `plan.csv`, then run:
+
+```sh
+uv run --no-dev lotbound audit plan.csv --alpha 0.05 \
+  --certificate build/audit.json --report build/audit.html
+uv run --no-dev lotbound verify build/audit.json --plan plan.csv
+```
+
+This example prints an upper count of **4** and a first excluded count of **5**. The certificate contains exact rational probabilities and placements at both the retained and excluded endpoints. The verifier checks the two placements by local exchange inequalities and recomputes their probabilities without rerunning the allocation search. With `--plan`, it also checks the design against the CSV. [Certificate fields and verification](docs/certificate.md).
+
+### Python
+
+```python
+from fractions import Fraction
+from lotbound import Stratum, audit, verify, worst_case
+
+strata = [Stratum("Front", 5, 4), Stratum("Back", 5, 1)]
+result = audit(strata, alpha=Fraction(1, 20))
+assert result.upper.total == 4
+assert result.upper.defects == (0, 4)
+assert worst_case(strata, 5).probability == Fraction(1, 25)
+assert verify(result)
+```
+
+## Assumptions and limits
+
+- Each stratum is a known finite set. Its sample is fixed in size, drawn uniformly without replacement and independently of the other strata. Each inspected unit is classified correctly as conforming or exceptional.
+- The result is a one-sided frequentist confidence bound for the total number of exceptional units across the strata. The upper endpoint is inclusive. A total is excluded when its maximum miss probability is at most `alpha`.
+- The model covers a single inspection with zero observed exceptions. Positive findings, sequential stopping, unequal selection probabilities within a stratum, measurement error, and weighted severities require different methods.
+- Inputs support 1 to 128 strata and up to 1,000,000 units in total. Use unique, printable stratum names of up to 64 characters. The CLI takes `alpha` as a decimal with up to 12 places. Large arbitrary-total API queries can require large exact integers.
+- The report gives a hypothetical allocation consistent with the evidence at the upper bound. Displayed percentages are rounded. The JSON certificate contains the exact fractions.
+
+## Method and validation
+
+The no-finding probability in a stratum is hypergeometric. Adding another exception multiplies this probability by a decreasing factor. Selecting the largest factors across strata gives the exact maximum, and a binary search finds its crossing of the risk threshold. LotBound ranks the factors with integers and compares probabilities as exact fractions. [Derivation, complexity, and sources](docs/method.md).
+
+The tests enumerate small populations and samples to check exact maximum probabilities and coverage. They also compare 33 values against base R, including two published stratified designs. One printed endpoint differs from the exact first-excluded count under the paper's convention. The method notes give both exact boundaries. [Reference examples and reproduction](docs/method.md#reference-checks).
+
+## Related tools
+
+| Tool | What it covers | LotBound's scope |
+| --- | --- | --- |
+| [Apple sampleplan](https://github.com/apple-aiml-research/ml-sampleplan) | Sample sizes for data annotation, including hypergeometric single, double, and sequential acceptance sampling. | An upper bound and checkable placement for an already specified, stratified zero-finding design. |
+| [auditstratified](https://pypi.org/project/auditstratified/) | Design and evaluation for stratified monetary audits under the Dutch HARo framework. | The exact count of binary exceptions under independent finite-lot sampling. |
+| [stdlib hypergeometric](https://www.npmjs.com/package/@stdlib/stats-base-dists-hypergeometric) | Distribution functions, moments, and quantiles for the hypergeometric law. | Integer optimization across strata, limit inversion, and certificate verification. |
+
+## Citation and license
+
+Cite **{{AUTHOR}}. LotBound (version 0.1.0) [Computer software].** See [CITATION.cff](CITATION.cff) and the [MIT License](LICENSE).
+
+## Development note
+
+This project was developed with AI coding assistants under the author's direction; the author reviewed the code, tests and documentation.

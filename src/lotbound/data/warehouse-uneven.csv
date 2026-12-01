@@ -1,0 +1,5 @@
+stratum,population,sample,exceptions
+Receiving,4000,120,0
+Reserve,3000,60,0
+Pick faces,2000,18,0
+Returns,1000,2,0
