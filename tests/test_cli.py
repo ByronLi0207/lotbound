@@ -525,3 +525,24 @@ def test_verify_round_trips_its_printed_exact_risk(tmp_path, capsys, denominator
     assert main(["verify", str(certificate)]) == 0
     printed = capsys.readouterr().out.split("(exactly ", 1)[1].split(").", 1)[0]
     assert main(["verify", str(certificate), "--alpha", printed]) == 0
+
+
+def test_json_uses_null_for_an_absent_excluded_count(tmp_path, capsys):
+    plan = plan_file(tmp_path, "Whole lot,5,0,0\n")
+    assert main(["audit", str(plan), "--json", "--tolerance-count", "5"]) == 0
+
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["upper_bound"] == 5
+    assert payload["first_excluded"] is payload["first_excluded_miss_probability"] is None
+    assert payload["tolerance_met"] is True
+
+
+def test_text_only_compare_rejects_an_invalid_label(tmp_path, capsys):
+    plan = plan_file(tmp_path, "One,5,2,0\n")
+    other = plan_file(tmp_path, "One,5,3,0\n", filename="other.csv")
+
+    with pytest.raises(SystemExit) as exc:
+        main(["compare", str(plan), str(other), "--primary-label", " untrimmed "])
+
+    assert exc.value.code == 2
+    assert "Plan labels must be trimmed" in capsys.readouterr().err

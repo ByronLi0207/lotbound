@@ -69,6 +69,27 @@ All three runs used clean checkouts of `17be748a3565062d6e061b4c4ebc5742695f7ab4
 
 The fixed-total query returns an exact probability with a 137,849-bit numerator and a 245,880-bit denominator. The audit can skip many large combinations with the risk-threshold bound described above. Query time depends on the allocation, the size of the exact integers, and the Python build.
 
+## Profile input, report output, and verification
+
+Run the I/O profile from the repository root.
+
+```sh
+PYTHONPATH=src python3 scripts/profile_io.py
+```
+
+The measured fixture has **128 strata, 1,000,000 units, and 64-character names**. The profile includes the regular files and the same valid data padded to the CSV byte limit or near the certificate byte limit. Measurements used a clean checkout of `4e7c3407c651c435b3e526f30639f5073147654e` on Ubuntu 24.04.5 ARM64 with CPython 3.12.13. [Raw profile output](benchmarks/ubuntu-arm64-python-3.12.13-io.txt).
+
+| Phase | File size | Median wall time | Peak traced Python allocations |
+| --- | ---: | ---: | ---: |
+| CSV read and validation | 9,893 bytes | 0.252 ms | 135,910 bytes |
+| Same CSV padded with blank lines | 131,072 bytes | 6.024 ms | 655,649 bytes |
+| Render and atomically write HTML | 91,268 bytes | 0.873 ms | 464,175 bytes |
+| Serialize and atomically write certificate | 20,908 bytes | 0.385 ms | 135,320 bytes |
+| Read, parse, and verify certificate | 20,908 bytes | 0.409 ms | 2,101,990 bytes |
+| Read, parse, and verify certificate padded with JSON whitespace | 2,096,128 bytes | 2.274 ms | 4,192,970 bytes |
+
+Wall times use five untraced runs with ordinary filesystem caching. Memory uses a separate `tracemalloc` pass for each phase and counts traced Python allocations during that operation. Fixture generation and the audit calculation are outside these measurements.
+
 ## License of examples
 
 The warehouse CSVs, exhaustive test populations, and R fixture are distributed with the project under the MIT license. The fixture is regenerated from formulas, with two population and sample size pairs transcribed from the cited published examples.
