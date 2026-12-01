@@ -73,6 +73,14 @@ h1 { font-size: clamp(28px, 4.5vw, 49px); font-weight: 740; letter-spacing: -.05
   --card-chip: #f3f8eb;
 }
 .card h2 { font-size: 13px; font-weight: 700; letter-spacing: .02em; overflow-wrap: anywhere; }
+.plan-id {
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  padding: 1px 4px;
+  white-space: nowrap;
+  font-size: .88em;
+  font-weight: 730;
+}
 .metric { gap: 15px; flex-wrap: wrap; margin: 5px 0 3px; }
 .big-number {
   color: var(--card-accent);
@@ -237,6 +245,10 @@ def validate_plan_label(label: str) -> str:
     ):
         raise ValueError("Plan labels must be trimmed, printable, and 1 to 64 characters long.")
     return label
+
+
+def _plan_identity(key: str, name: str) -> str:
+    return f'<span class="plan-id">Plan {key}</span> <span class="plan-label">{name}</span>'
 
 
 def _rate_label(value: Fraction) -> str:
@@ -406,6 +418,9 @@ def render_report(
         if comparison_label is not None
         else default_comparison
     )
+    customized = compared and (primary_label is not None or comparison_label is not None)
+    primary_identity = _plan_identity("A", primary_name) if customized else primary_name
+    comparison_identity = _plan_identity("B", comparison_name) if customized else comparison_name
     comparison_rows = {}
     if comparison is not None:
         validate_comparison(result, comparison)
@@ -415,10 +430,10 @@ def render_report(
         }
 
     alpha = escape(nominal_percent(result.alpha))
-    title = f"{primary_name} sample allocation" if compared else primary_name
+    title = f"{primary_identity} sample allocation" if compared else primary_identity
     cards = _card(result, title, "observed", alpha)
     if comparison is not None:
-        cards += _card(comparison, f"{comparison_name} sample allocation", "comparison", alpha)
+        cards += _card(comparison, f"{comparison_identity} sample allocation", "comparison", alpha)
 
     coverage_rows = []
     table_rows = []
@@ -441,23 +456,25 @@ def render_report(
     )
     chart_rows = []
     for name, observed_rate, comparison_rate in coverage_rows:
-        bars = _coverage_bar(observed_rate, max_coverage, "observed", primary_name, "A" if compared else None)
+        bars = _coverage_bar(
+            observed_rate, max_coverage, "observed", primary_identity, "A" if compared else None
+        )
         if compared:
-            bars += _coverage_bar(comparison_rate, max_coverage, "comparison", comparison_name, "B")
+            bars += _coverage_bar(comparison_rate, max_coverage, "comparison", comparison_identity, "B")
         chart_rows.append(
             f'<div class="chart-row"><dt><bdi>{name}</bdi></dt><dd>{bars}</dd></div>'
         )
 
-    tables = _audit_table(primary_name if compared or primary_label is not None else None, table_rows)
+    tables = _audit_table(primary_identity if compared or primary_label is not None else None, table_rows)
     if compared:
-        tables += _audit_table(comparison_name, comparison_table_rows)
+        tables += _audit_table(comparison_identity, comparison_table_rows)
     chart_rows_html = "\n".join(chart_rows)
     population = sum(stratum.population for stratum in result.strata)
     panels = []
     if tolerance is not None:
-        plans = [(primary_name, result)]
+        plans = [(primary_identity, result)]
         if comparison is not None:
-            plans.append((comparison_name, comparison))
+            plans.append((comparison_identity, comparison))
         panels.append(_tolerance_panel(tolerance, population, plans))
     if reference is not None:
         panels.append(_reference_panel(reference, result.alpha, population))

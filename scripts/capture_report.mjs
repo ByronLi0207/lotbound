@@ -74,8 +74,13 @@ async function checkStressReport(page, path) {
   await page.setContent(await readFile(path, "utf8"), { waitUntil: "load" });
   await page.evaluate(() => document.fonts.ready.then(() => true));
   await checkNarrowLayout(page, "custom comparison");
-  const labels = await page.locator(".audit-tables caption").allTextContents();
+  const labels = await page.locator(".audit-tables caption .plan-label").allTextContents();
+  assert.equal(labels.length, 2, "Both tables carry custom labels.");
   assert.ok(labels.every((label) => [...label].length === 64), "Both custom labels have 64 characters.");
+  const ids = ["Plan A", "Plan B"];
+  assert.deepEqual(await page.locator(".audit-tables caption .plan-id").allTextContents(), ids);
+  assert.deepEqual(await page.locator(".card h2 .plan-id").allTextContents(), ids);
+  assert.deepEqual(await page.locator(".decision-results .plan-id").allTextContents(), ids);
   const counts = await page.locator(".audit-tables td").allTextContents();
   assert.ok(counts.includes("1,000,000"), "The custom comparison exercises a seven-digit count.");
   assert.match(await page.locator(".badge").textContent(), /99\.9999999999% nominal confidence/);
@@ -88,7 +93,7 @@ const html = await readFile(reportPath, "utf8");
 const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage({
-    viewport: { width: 880, height: 950 },
+    viewport: { width: 880, height: 1200 },
     deviceScaleFactor: 1,
     colorScheme: "light",
     locale: "en-US",
@@ -100,12 +105,21 @@ try {
   await page.evaluate(() => document.fonts.ready.then(() => true));
 
   const screenshot = { animations: "disabled", caret: "hide", scale: "css" };
-  const summary = await page.locator(".supplemental").boundingBox();
-  assert.ok(summary, "The demo includes a tolerance decision and simple random sample reference.");
+  const coverage = page.getByRole("region", { name: "Coverage by stratum" });
+  const returns = coverage.locator(".chart-row").filter({ hasText: "Returns" });
+  assert.deepEqual(await returns.locator(".series-value").allTextContents(), ["0.2%", "2%"]);
+  const previewStyle = await page.addStyleTag({ content: `
+    .details { grid-template-columns: minmax(0, 1fr); }
+    .details section[aria-labelledby="detail-heading"] { display: none; }
+  ` });
+  assert.ok(await page.locator(".supplemental").isVisible(), "The demo includes tolerance and reference cards.");
+  const chart = await coverage.boundingBox();
+  assert.ok(chart, "The demo includes its coverage chart.");
   const desktop = await page.screenshot({
     ...screenshot,
-    clip: { x: 0, y: 0, width: 880, height: Math.ceil(summary.y + summary.height + 12) },
+    clip: { x: 0, y: 0, width: 880, height: Math.ceil(chart.y + chart.height + 12) },
   });
+  await previewStyle.evaluate((element) => element.remove());
 
   await page.setViewportSize({ width: 320, height: 844 });
   for (const name of ["Uneven", "Proportional"]) {
@@ -135,7 +149,7 @@ try {
     writeFile(join(outputPath, "warehouse-report-mobile.png"), mobile),
   ]);
   console.log(`Playwright ${playwrightVersion}, Chromium ${browser.version()}`);
-  console.log("Captured the README summary and 320px mobile report. Both tables and the open reference fit.");
+  console.log("Captured the README preview with coverage and 320px mobile report. Both tables and the open reference fit.");
 } finally {
   await browser.close();
 }

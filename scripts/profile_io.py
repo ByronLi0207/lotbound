@@ -107,8 +107,11 @@ def write_comparison_report(path):
     name = "S" * NAME_LENGTH
     primary = audit((Stratum(name, TOTAL_UNITS, 0),), alpha)
     census = audit((Stratum(name, TOTAL_UNITS, TOTAL_UNITS),), alpha)
-    report = render_report(primary, comparison=census, primary_label="P" * NAME_LENGTH,
-                           comparison_label="C" * NAME_LENGTH)
+    label = "W" * NAME_LENGTH
+    report = render_report(
+        primary, comparison=census, primary_label=label, comparison_label=label,
+        tolerance=TOTAL_UNITS * 2 // 100,
+    )
     _write_outputs([(path, report)])
     print("Wrote the stress comparison report.")
 

@@ -195,6 +195,26 @@ class ReportTests(unittest.TestCase):
             with self.subTest(label=label), self.assertRaisesRegex(ValueError, "Plan labels"):
                 render_report(result, primary_label=label)
 
+    def test_identifies_both_plans_when_provided_labels_are_identical(self):
+        primary = audit([Stratum("One", 10, 3)])
+        comparison = audit([Stratum("One", 10, 5)])
+
+        html = render_report(
+            primary, comparison=comparison, tolerance=3,
+            primary_label="Shared", comparison_label="Shared",
+        )
+
+        for key in ("A", "B"):
+            identity = (
+                f'<span class="plan-id">Plan {key}</span> '
+                '<span class="plan-label"><bdi>Shared</bdi></span>'
+            )
+            with self.subTest(plan=key):
+                self.assertIn(f"<h2>{identity} sample allocation</h2>", html)
+                self.assertIn(f'<caption class="plan-caption">{identity}</caption>', html)
+                self.assertIn(f"<dt>{identity}</dt>", html)
+                self.assertIn(f'<span class="sr-only">{identity} coverage </span>', html)
+
     def test_renders_optional_tolerance_decision_and_reproducible_reference(self):
         primary = audit([Stratum("North", 5, 4), Stratum("South", 5, 1)])
         comparison = audit([Stratum("North", 5, 3), Stratum("South", 5, 2)])
