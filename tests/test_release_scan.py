@@ -166,6 +166,61 @@ def test_scans_windows_home_paths_using_either_separator(repo, separator, direct
     assert private_path not in (result.stdout + result.stderr)
 
 
+def test_scans_machine_paths_outside_home_without_disclosing_them(repo):
+    paths = (
+        "/".join(("", "private", "var", "folders", "HostCache", "result.json")),
+        "/".join(("", "Volumes", "LocalMount", "analysis.csv")),
+        "/".join(("", "tmp", "LocalRun", "settings.json")),
+        "\\".join(("D:", "Projects", "LocalWorkspace", "manifest.json")),
+        "\\".join(("", "", "LocalMachine", "SharedData", "result.json")),
+    )
+    stage(repo, "sample.txt", "\n".join(paths).encode())
+    result = scan(repo)
+    assert result.returncode == 1
+    assert counts(result, "Local path matches") == len(paths)
+    assert all(path not in result.stdout + result.stderr for path in paths)
+
+
+def test_scans_common_credential_assignments_and_deduplicates_signatures(repo):
+    plain = "V8" + "k" * 14
+    quoted = "Mix" + "-12" * 4
+    password = "plain" + "Secret87!"
+    values = (plain, quoted, password, credential())
+    secret_field = "client_secret"
+    password_field = "password"
+    settings = (
+        f"export API_KEY={plain}",
+        f'"{secret_field}": "{quoted}",',
+        f"service({password_field}='{password}')",
+        f"GITHUB_TOKEN={credential()}",
+    )
+    stage(repo, "sample.txt", "\n".join(settings).encode())
+    result = scan(repo)
+    assert result.returncode == 1
+    assert counts(result, "Credential matches") == len(values)
+    assert all(value not in result.stdout + result.stderr for value in values)
+
+
+def test_web_paths_placeholders_and_code_references_do_not_match(repo):
+    urls = [
+        "/".join(("https:", "", "example.invalid", "Users", "docs", "intro")),
+        "/".join(("https:", "", "example.invalid", "tmp", "docs", "intro")),
+    ]
+    settings = [
+        'API_KEY="your_api_key_here"',
+        "GITHUB_TOKEN=${GITHUB_TOKEN}",
+        "PASSWORD=example-password",
+        "access_token: 'replace_me'",
+        "CLIENT_SECRET=" + '"{client_secret}"',
+        "token = configured_token",
+    ]
+    stage(repo, "sample.txt", "\n".join(urls + settings).encode())
+    result = scan(repo)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert counts(result, "Local path matches") == 0
+    assert counts(result, "Credential matches") == 0
+
+
 def test_shallow_clone_cannot_pass_full_history_scan(repo, tmp_path_factory):
     stage(repo, "sample.txt", b"Contents")
     commit(repo)

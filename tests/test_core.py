@@ -1,3 +1,4 @@
+import heapq
 import itertools
 import math
 import unittest
@@ -34,6 +35,23 @@ def tiny_designs():
         yield tuple(Stratum(str(i), population, n) for i, (population, n) in enumerate(design))
 
 
+def exact_marginal_steps(strata):
+    """Stream selected strata and factors by merging sorted rational-cost lists."""
+    choices = [
+        (Fraction(stratum.sample, stratum.population), index, stratum.population)
+        for index, stratum in enumerate(strata)
+        if stratum.sample < stratum.population
+    ]
+    heapq.heapify(choices)
+    while choices:
+        loss, index, available = heapq.heappop(choices)
+        yield index, 1 - loss
+        available -= 1
+        sample = strata[index].sample
+        if available > sample:
+            heapq.heappush(choices, (Fraction(sample, available), index, available))
+
+
 def brute_two_strata_maximum(strata, defects):
     first, second = strata
     denominator = math.comb(first.population, first.sample) * math.comb(second.population, second.sample)
@@ -68,6 +86,48 @@ class WorstCaseTests(unittest.TestCase):
 
 
 class AuditTests(unittest.TestCase):
+    def test_maximum_design_matches_exact_marginal_cutoffs_and_ties(self):
+        stratum_count = 128
+        base, extra = divmod(1_000_000, stratum_count)
+        strata = []
+        for index in range(stratum_count):
+            population = base + (index < extra)
+            sample = {0: 0, 1: 2, 2: 2, 3: population}.get(
+                index, population * (1 + index % 19) // 20
+            )
+            strata.append(Stratum(f"Area {index}", population, sample))
+
+        alpha = Fraction(1, 10**12)
+        allocation = [0] * stratum_count
+        probability = Fraction(1)
+        tie_total = strata[0].population + 1
+        upper = excluded = None
+        for total, (index, factor) in enumerate(exact_marginal_steps(strata), 1):
+            allocation[index] += 1
+            next_probability = probability * factor
+            if total == tie_total:
+                self.assertEqual(allocation[:3], [strata[0].population, 1, 0])
+                self.assertEqual(worst_case(strata, total), Witness(tuple(allocation), next_probability))
+            if next_probability <= alpha:
+                excluded = Witness(tuple(allocation), next_probability)
+                allocation[index] -= 1
+                upper = Witness(tuple(allocation), probability)
+                break
+            probability = next_probability
+
+        self.assertIsNotNone(upper)
+        self.assertIsNotNone(excluded)
+        result = audit(strata, alpha)
+        self.assertEqual(result.upper, upper)
+        self.assertEqual(result.first_excluded, excluded)
+        self.assertEqual(worst_case(strata, excluded.total), excluded)
+        self.assertTrue(verify(result))
+
+        first_impossible = 1 + sum(stratum.population - stratum.sample for stratum in strata)
+        impossible = worst_case(strata, first_impossible)
+        self.assertEqual(impossible.total, first_impossible)
+        self.assertEqual(impossible.probability, Fraction(0))
+
     def test_tiny_designs_match_both_exact_cutoff_witnesses(self):
         for strata in tiny_designs():
             probabilities = brute_maximum_by_total(strata)

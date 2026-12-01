@@ -21,7 +21,13 @@ CJK = re.compile(
     r"\u3400-\u4dbf\u4e00-\u9fff\ua960-\ua97f\uac00-\ud7ff\uf900-\ufaff"
     r"\ufe30-\ufe4f\uff65-\uff9f\U0001b000-\U0001b2ff\U00020000-\U000323af]"
 )
-LOCAL_PATH = re.compile(r"(?i:[A-Z]:[\\/]Users[\\/])|/" + r"(?:Users|home)/")
+WEB_URL = re.compile(r"\b(?:https?|ftp)://[^\s\"'<>`]+", re.IGNORECASE)
+LOCAL_PATH = re.compile(
+    r"\b[A-Za-z]:[\\/](?=[^\\/\s\"'<>])"
+    r"|(?i:(?<![\w\\])\\\\[A-Z0-9][A-Z0-9.-]*\\[A-Z0-9][A-Z0-9._$-]*\\)"
+    r"|/" r"(?:Users|home)/"
+    r"|(?<![\w.])/" r"(?:private/(?:var/folders|tmp)|var/(?:folders|tmp)|tmp|Volumes|mnt|media)/"
+)
 EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b", re.ASCII)
 PLACEHOLDER_EMAIL = "noreply" + "@example.com"
 CREDENTIALS = re.compile(
@@ -32,6 +38,20 @@ CREDENTIALS = re.compile(
     r"|\b(?:xox[baprs]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,})\b"
     r"|\b(?:sk-[A-Za-z0-9_-]{20,}|[sr]k_live_[A-Za-z0-9]{16,}|hf_[A-Za-z0-9]{30,})\b"
     r"|\b[a-z][a-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@[^\s/@]+"
+)
+CREDENTIAL_ASSIGNMENT = re.compile(
+    r"(?<![\w-])[\"']?(?P<name>(?:[a-z0-9]+[_-])*"
+    r"(?:api[_-]?key|access[_-]?key|private[_-]?key|token|secret|password|passwd))"
+    r"[\"']?[ \t]*(?P<operator>[:=])[ \t]*"
+    r"(?P<value>\"[^\"\s]{8,512}\"|'[^'\s]{8,512}'|[a-z0-9_.~+/@%*^&!$=?-]{8,512})"
+    r"(?=$|[\s,;}\])])",
+    re.IGNORECASE | re.ASCII,
+)
+CREDENTIAL_PLACEHOLDER = re.compile(
+    r"(?:password|secret|token|api[_-]?key|redacted|changeme|"
+    r"(?:your|example|sample|dummy|placeholder|replace|insert|redacted|change)[_-][a-z0-9_-]+|"
+    r"\{[a-z_][a-z0-9_]*\}|\{\{[a-z_][a-z0-9_]*\}\})",
+    re.IGNORECASE,
 )
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PNG_CHUNKS = {b"IHDR", b"IDAT", b"IEND", b"sRGB", b"gAMA", b"cHRM", b"pHYs", b"PLTE", b"tRNS"}
@@ -68,6 +88,27 @@ def clean_png(data: bytes) -> bool:
     return False
 
 
+def credential_assignments(text: str) -> int:
+    count = 0
+    for match in CREDENTIAL_ASSIGNMENT.finditer(text):
+        raw = match["value"]
+        quoted = raw[0] in "\"'"
+        value = raw[1:-1] if quoted else raw
+        if (
+            value.startswith(("$", "<")) or len(set(value)) == 1
+            or CREDENTIAL_PLACEHOLDER.fullmatch(value)
+        ):
+            continue
+        if (
+            not quoted and match["operator"] == "=" and not match["name"].isupper()
+            and "_" in value and value.isidentifier() and value.islower()
+        ):
+            continue  # A lower-case code assignment can refer to a variable.
+        if not CREDENTIALS.search(value):
+            count += 1  # A known signature in the value is already counted.
+    return count
+
+
 class Scanner:
     def __init__(self) -> None:
         self.counts = dict.fromkeys(CATEGORIES, 0)
@@ -84,10 +125,10 @@ class Scanner:
 
     def text(self, label: str, text: str, *, identity_email: bool = False) -> None:
         self.record(label, "CJK characters", sum(1 for _ in CJK.finditer(text)))
-        self.record(label, "Local path matches", len(LOCAL_PATH.findall(text)))
+        self.record(label, "Local path matches", len(LOCAL_PATH.findall(WEB_URL.sub(" ", text))))
         self.record(label, "Email matches", 1 if identity_email else len(EMAIL.findall(text)))
         self.record(label, "Private term matches", sum(len(term.findall(text)) for term in self.private_terms))
-        self.record(label, "Credential matches", len(CREDENTIALS.findall(text)))
+        self.record(label, "Credential matches", len(CREDENTIALS.findall(text)) + credential_assignments(text))
 
     def data(self, label: str, data: bytes) -> str:
         if data.startswith(PNG_SIGNATURE):

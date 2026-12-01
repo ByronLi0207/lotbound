@@ -100,7 +100,11 @@ def certificate_text(result: AuditResult) -> str:
         "upper": _witness_record(result.upper),
         "first_excluded": _witness_record(result.first_excluded),
     }
-    return json.dumps(payload, ensure_ascii=True, indent=2) + "\n"
+    # ASCII JSON has one UTF-8 byte per character, including the final newline.
+    text = json.dumps(payload, ensure_ascii=True, indent=2) + "\n"
+    if len(text) > _CERTIFICATE_BYTES:
+        raise ValueError(f"Certificate exceeds the {_CERTIFICATE_BYTES:,}-byte limit.")
+    return text
 
 
 def _unique_keys(pairs: list) -> dict:

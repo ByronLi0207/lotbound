@@ -1,9 +1,10 @@
+from fractions import Fraction
 from io import StringIO
 
 import pytest
 
-from lotbound.core import MAX_STRATA, Stratum
-from lotbound.exchange import read_plan, read_plan_file
+from lotbound.core import MAX_STRATA, Stratum, audit
+from lotbound.exchange import certificate_text, read_certificate, read_plan, read_plan_file
 
 
 HEADER = "stratum,population,sample,exceptions\n"
@@ -62,3 +63,29 @@ def test_reading_file_preserves_csv_normalization(tmp_path):
     text = HEADER + '" North, loading ",10, 2,0\n\nStaging,25,0,0\n'
     path.write_bytes(text.replace("\n", "\r\n").encode("utf-8-sig"))
     assert read_plan_file(path) == (Stratum("North, loading", 10, 2), Stratum("Staging", 25, 0))
+
+
+@pytest.mark.parametrize("offset", [-1, 0, 1])
+def test_certificate_writer_and_reader_share_the_byte_limit(tmp_path, offset):
+    strata = (Stratum("Caf\u00e9", 1, 1),)
+    small_result = audit(strata, Fraction(1, 16))
+    small_size = len(certificate_text(small_result).encode("utf-8"))
+    limit = 2 * 1024 * 1024
+    # In a census the threshold changes only the two-digit hexadecimal denominator.
+    result = audit(strata, Fraction(1, 16 << (4 * (limit - small_size + offset))))
+    assert result.upper.total == 0
+    assert result.first_excluded.probability == 0
+
+    if offset > 0:
+        with pytest.raises(ValueError, match="Certificate exceeds the 2,097,152-byte limit"):
+            certificate_text(result)
+    else:
+        path = tmp_path / "audit.json"
+        data = certificate_text(result).encode("utf-8")
+        assert len(data) == limit + offset
+        path.write_bytes(data)
+        assert read_certificate(path) == result
+        if offset == 0:
+            path.write_bytes(data + b"\n")
+            with pytest.raises(ValueError, match="2,097,152-byte limit"):
+                read_certificate(path)
