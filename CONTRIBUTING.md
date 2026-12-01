@@ -13,13 +13,13 @@ A source distribution supports installing the package and running the offline de
 
 ## Install and run from a wheel
 
-Build the wheel from a Git checkout and install it in a separate virtual environment. If you already have the wheel and its `SHA256SUMS`, verify the files with `shasum -a 256 -c SHA256SUMS` or `sha256sum -c SHA256SUMS` from their directory, then point the installation command to your wheel.
+Build the wheel from a Git checkout and install it in a separate virtual environment. A GitHub Actions run triggered by a version tag retains the tested wheel, source archive, and `SHA256SUMS` as its `lotbound-<tag>-distributions` artifact. For a supplied artifact, verify the files with `shasum -a 256 -c SHA256SUMS` or `sha256sum -c SHA256SUMS` from their directory, then point the installation command to the extracted wheel.
 
 ```sh
 uv build --wheel --no-sources --out-dir build/wheel
 uv venv build/demo-venv
 uv pip install --python build/demo-venv/bin/python --no-index --no-deps \
-  build/wheel/lotbound-0.2.0-py3-none-any.whl
+  build/wheel/lotbound-0.3.0-py3-none-any.whl
 build/demo-venv/bin/lotbound demo --output build/installed-demo
 ```
 
@@ -34,9 +34,9 @@ Both demos print upper bounds of **776** and **147** and produce the HTML report
 
 ## Run CI checks
 
-Run the full Ubuntu CI command locally with `UV_PYTHON=3.12 bash scripts/ci.sh`. The command runs tests and the demo, verifies both certificates, builds the package, and compares demo artifacts from the installed wheel and source distribution with the checkout's results. GitHub Actions runs the same script on Ubuntu ARM64 with Python 3.9, 3.12, and 3.14 and on Ubuntu x86-64 with Python 3.12.
+Run the full Ubuntu CI command locally from a clean checkout with `UV_PYTHON=3.12 bash scripts/ci.sh`. The command runs the tests and the locked quickstart without development dependencies, checks both tolerance outcomes, and verifies the tracked warehouse certificates. It builds the package and compares demo artifacts from the installed wheel and source distribution with the checkout's results. GitHub Actions runs the same script on Ubuntu ARM64 with Python 3.9, 3.12, and 3.14 and on Ubuntu x86-64 with Python 3.12.
 
-The Windows job runs the locked pytest suite and full Git scan, scans the built archives, and reproduces the demo from the installed wheel. The macOS job runs the CLI tests on its native filesystem. Both jobs use Python 3.12. A separate job regenerates the reference fixture with R 4.5.2.
+The Windows job runs the locked pytest suite and full Git scan, checks the tracked certificates, scans the built archives, and reproduces the demo from the installed wheel. The macOS job exercises the CLI and native directory publication, including concurrent publishers and a destination that appears during staging. Both jobs use Python 3.12. A separate job regenerates the reference fixture with R 4.5.2.
 
 Please include a small reproducer when reporting an incorrect bound. Use a synthetic CSV or an explicitly redistributable example. Changes to the probability or endpoint convention should include an independent reference calculation and tests of exact equality at `alpha`.
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 - 2026-12-01
+
+- Check observations against their preset sampling design with `audit --design`, and identify the failing file in CSV validation errors.
+- Show the first unacceptable count's worst-case placement by stratum in assessment text and JSON.
+- Read long expected exact alpha values from a bounded UTF-8 file with `verify --alpha-file`.
+- Document individual-file exports, include a worked inspection record, and link the full-size preview and downloadable report.
+- Run the locked quickstart and check tracked warehouse certificates in CI. Exercise native handoff tests on macOS and retain tested distributions and checksums in version-tag CI runs.
+
 ## 0.2.0 - 2026-12-01
 
 - Publish complete audit bundles with an exclusive directory rename on supported systems and preserve destinations created during publication.
