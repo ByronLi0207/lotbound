@@ -4,6 +4,6 @@ type: software
 title: LotBound
 version: 0.3.0
 authors:
-  - name: "{{AUTHOR}}"
+  - name: "ByronLi0207"
 license: MIT
-repository-code: "https://github.com/{{GITHUB_USER}}/lotbound"
+repository-code: "https://github.com/ByronLi0207/lotbound"

@@ -175,7 +175,7 @@ The tests enumerate small populations and samples to check exact maximum probabi
 
 ## Citation and license
 
-Cite **{{AUTHOR}}. LotBound (version 0.3.0) [Computer software].** See [CITATION.cff](CITATION.cff) and the [MIT License](LICENSE).
+Cite **ByronLi0207. LotBound (version 0.3.0) [Computer software].** See [CITATION.cff](CITATION.cff) and the [MIT License](LICENSE).
 
 ## Development note
 
