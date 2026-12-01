@@ -57,8 +57,8 @@ def git_revision():
     script = "scripts/benchmark.py"
     if command_output(git + ["ls-files", "--error-unmatch", "--", script]) != script:
         return "unavailable"
-    revision = command_output(git + ["rev-parse", "--short=12", "HEAD"])
-    if not re.fullmatch(r"[0-9a-f]{12,64}", revision):
+    revision = command_output(git + ["rev-parse", "--verify", "HEAD"])
+    if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", revision):
         return "unavailable"
     changes = command_output(git + ["diff", "--name-only", "HEAD", "--", script, "src/lotbound"])
     if changes:
