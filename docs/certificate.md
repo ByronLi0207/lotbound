@@ -33,7 +33,7 @@ The decision record is a UTF-8 JSON object up to 4 KiB with exactly three fields
 Pin the agreed plan, alpha, and tolerance independently from the inspection record. For the [README quickstart](../README.md#quickstart), run:
 
 ```sh
-lotbound verify build/inspection/certificate.json --decision build/inspection/decision.json \
+uv run --locked --no-dev lotbound verify build/inspection/certificate.json --decision build/inspection/decision.json \
   --plan examples/plan.csv --alpha 0.05 --tolerance-count 4 --json
 ```
 
@@ -42,7 +42,7 @@ When both `--decision` and `--tolerance-count` are supplied, the counts must agr
 Evaluate a separate threshold by passing its count directly.
 
 ```sh
-lotbound verify build/inspection/certificate.json \
+uv run --locked --no-dev lotbound verify build/inspection/certificate.json \
   --plan examples/plan.csv --alpha 0.05 --tolerance-count 3 --json
 ```
 

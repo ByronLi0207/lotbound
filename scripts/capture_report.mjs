@@ -1,12 +1,17 @@
 #!/usr/bin/env node
 // Capture the offline warehouse demo and check narrow layouts with a pinned browser.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const playwrightVersion = "1.66.0-alpha-2026-11-18";
+const previewFontPackage = "inter-ui@4.1.1";
+const previewFontHash = "693b77d4f32ee9b8bfc995589b5fad5e99adf2832738661f5402f9978429a8e3";
+const captureInstall = "npm install --prefix build/playwright --no-save --no-package-lock " +
+  `playwright@${playwrightVersion} ${previewFontPackage}`;
 const project = dirname(dirname(fileURLToPath(import.meta.url)));
 const require = createRequire(import.meta.url);
 const defaultModule = join(project, "build/playwright/node_modules/playwright");
@@ -30,13 +35,27 @@ try {
     throw error;
   }
   throw new Error(
-    "Install the capture dependency from the repository root with " +
-    `npm install --prefix build/playwright --no-save --no-package-lock playwright@${playwrightVersion}`,
+    `Install the capture dependencies from the repository root with ${captureInstall}`,
     { cause: error },
   );
 }
 assert.equal(manifest.version, playwrightVersion, "Use the pinned Playwright version for this capture.");
 const { chromium } = require(playwrightPath);
+
+let previewFont;
+try {
+  previewFont = await readFile(join(dirname(playwrightPath), "inter-ui", "variable", "InterVariable.woff2"));
+} catch (error) {
+  if (error.code !== "ENOENT") {
+    throw error;
+  }
+  throw new Error(`Install the pinned preview font with ${captureInstall}`, { cause: error });
+}
+assert.equal(
+  createHash("sha256").update(previewFont).digest("hex"),
+  previewFontHash,
+  "The preview font must match the pinned Inter file.",
+);
 
 async function checkNarrowLayout(page, state) {
   const layout = await page.evaluate(() => ({
@@ -90,7 +109,10 @@ async function checkStressReport(page, path) {
 }
 
 const html = await readFile(reportPath, "utf8");
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({
+  headless: true,
+  args: ["--disable-lcd-text", "--font-render-hinting=none"],
+});
 try {
   const page = await browser.newPage({
     viewport: { width: 880, height: 1200 },
@@ -108,10 +130,24 @@ try {
   const coverage = page.getByRole("region", { name: "Coverage by stratum" });
   const returns = coverage.locator(".chart-row").filter({ hasText: "Returns" });
   assert.deepEqual(await returns.locator(".series-value").allTextContents(), ["0.2%", "2%"]);
+  // The committed preview uses a fixed font. The mobile checks below use the report's own fonts.
   const previewStyle = await page.addStyleTag({ content: `
+    @font-face {
+      font-family: "LotBound Preview Inter";
+      src: url("data:font/woff2;base64,${previewFont.toString("base64")}") format("woff2");
+      font-style: normal;
+      font-weight: 100 900;
+    }
+    :root { font-family: "LotBound Preview Inter"; font-optical-sizing: none; }
     .details { grid-template-columns: minmax(0, 1fr); }
     .details section[aria-labelledby="detail-heading"] { display: none; }
   ` });
+  const loadedFaces = await page.evaluate(async () => {
+    const fonts = await document.fonts.load('400 12px "LotBound Preview Inter"');
+    await document.fonts.ready;
+    return fonts.length;
+  });
+  assert.equal(loadedFaces, 1, "Chromium loaded the pinned preview font.");
   assert.ok(await page.locator(".supplemental").isVisible(), "The demo includes tolerance and reference cards.");
   const chart = await coverage.boundingBox();
   assert.ok(chart, "The demo includes its coverage chart.");
@@ -148,7 +184,7 @@ try {
     writeFile(join(outputPath, "warehouse-report.png"), desktop),
     writeFile(join(outputPath, "warehouse-report-mobile.png"), mobile),
   ]);
-  console.log(`Playwright ${playwrightVersion}, Chromium ${browser.version()}`);
+  console.log(`Playwright ${playwrightVersion}, Chromium ${browser.version()}, preview font ${previewFontPackage}`);
   console.log("Captured the README preview with coverage and 320px mobile report. Both tables and the open reference fit.");
 } finally {
   await browser.close();

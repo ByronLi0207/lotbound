@@ -6,6 +6,7 @@
 - Expose a typed Python design assessment and share its exact tolerance decision with the CLI.
 - Ship ready-to-run warehouse designs and exact demo certificates. Document independent threshold checks and the effect of an unsampled stratum.
 - Add reproducible timings for a large CLI assessment and verification of a certificate with large exact fractions.
+- Reproduce and compare the README preview byte for byte in CI with a pinned browser and font on Ubuntu ARM64.
 
 - Assess two designs at a shared tolerance and risk threshold. Report compact risks by default, with exact fractions available in text and JSON.
 - Emit verification JSON that distinguishes certificate validity from tolerance support, and bind optional decision records to the exact certificate bytes.
