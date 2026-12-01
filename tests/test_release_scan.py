@@ -31,6 +31,9 @@ def repo(tmp_path, monkeypatch):
     git(tmp_path, "config", "user.name", "Release Bot")
     git(tmp_path, "config", "user.email", "noreply" + "@example.com")
     git(tmp_path, "config", "commit.gpgsign", "false")
+    hooks = Path(".git", "test-hooks")
+    (tmp_path / hooks).mkdir()
+    git(tmp_path, "config", "core.hooksPath", hooks.as_posix())
     return tmp_path
 
 
@@ -50,7 +53,7 @@ def stage(repo, name, contents):
 
 
 def commit(repo, message="Snapshot"):
-    git(repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", message)
+    git(repo, "commit", "-q", "-m", message)
 
 
 def counts(result, category):
@@ -123,6 +126,33 @@ def test_scans_commit_messages_and_real_identity_fields(repo):
     assert counts(result, "Credential matches") == 1
     assert email not in (result.stdout + result.stderr)
     assert credential() not in (result.stdout + result.stderr)
+
+
+@pytest.mark.parametrize(("namespace", "packed"), [("heads", False), ("tags", True)])
+def test_scans_ref_names_without_disclosing_them(repo, monkeypatch, namespace, packed):
+    stage(repo, "sample.txt", b"Clean contents")
+    commit(repo)
+    private_name = "Private" + "RefProbe"
+    monkeypatch.setenv("LOTBOUND_PRIVATE_TERMS", private_name)
+    names = {
+        "CJK characters": "release-" + chr(0x4E2D),
+        "Email matches": "reference" + "@local.test",
+        "Local path matches": "/".join(("scratch", "Users", "SyntheticAccount", "source")),
+        "Private term matches": private_name,
+        "Credential matches": credential(),
+    }
+    for name in names.values():
+        git(repo, "update-ref", f"refs/{namespace}/{name}", "HEAD")
+    if packed:
+        git(repo, "pack-refs", "--all")
+
+    result = scan(repo)
+    assert result.returncode == 1
+    output = result.stdout + result.stderr
+    for category, name in names.items():
+        assert counts(result, category) == 1
+        assert name not in output
+        assert f"refs/{namespace}/{name}" not in output
 
 
 @pytest.mark.parametrize("separator", ["/", "\\"])

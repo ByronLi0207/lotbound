@@ -53,7 +53,7 @@ jobs:
         run: Rscript --vanilla scripts/verify_r_reference.R
 
   windows-wheel:
-    name: Windows wheel smoke with Python 3.12
+    name: Windows tests and wheel with Python 3.12
     runs-on: windows-2025
     timeout-minutes: 10
     env:
@@ -62,15 +62,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.11.26"
-      - name: Build, scan, install and reproduce the wheel demo
+      - name: Run locked tests and scan Git index and history
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           uv lock --check
+          uv sync --locked
+          uv run --locked python --version
+          uv run --locked pytest -q
+          uv run --locked python scripts/scan_release.py
+      - name: Build, scan, install and reproduce the wheel demo
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           uv build --no-sources --out-dir build/ci-dist
           $wheels = @(Get-ChildItem build/ci-dist -Filter '*.whl' -File)
           $sdists = @(Get-ChildItem build/ci-dist -Filter '*.tar.gz' -File)
@@ -106,3 +116,22 @@ jobs:
             throw 'Fresh demo HTML differs from the tracked report.'
           }
           Write-Host 'Source and wheel demo artifacts are identical.'
+
+  macos-filesystem:
+    name: macOS CLI filesystem tests with Python 3.12
+    runs-on: macos-15
+    timeout-minutes: 10
+    env:
+      UV_PYTHON: "3.12"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.11.26"
+      - name: Run CLI tests on the native filesystem
+        run: |
+          uv sync --locked
+          uv run --locked python --version
+          uv run --locked pytest -q tests/test_cli.py

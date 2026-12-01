@@ -149,6 +149,10 @@ def scan_git(scanner: Scanner) -> None:
     if git("rev-parse", "--is-shallow-repository").strip() == b"true":
         raise ScanError("Git checkout is shallow. Fetch the full history before scanning.")
 
+    refs = git("for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags")
+    for ref in refs.splitlines():
+        scanner.text("Git ref name", ref.decode("utf-8", errors="replace"))
+
     paths = set()
     tracked = set()
     uses = defaultdict(set)
