@@ -2,4 +2,5 @@ include CHANGELOG.md CITATION.cff CONTRIBUTING.md
 include assets/warehouse-report.html assets/warehouse-report.png
 include scripts/benchmark.py scripts/capture_report.mjs scripts/profile_io.py scripts/reference.R scripts/verify_r_reference.R scripts/scan_release.py
 recursive-include docs *.md *.txt
+recursive-include examples *.csv
 recursive-include tests *.py *.csv

@@ -19,6 +19,7 @@ from .display import nominal_percent, percent, risk_relation
 from .exchange import (
     _CERTIFICATE_BYTES, certificate_text, read_certificate, read_design_file, read_plan, read_plan_file,
 )
+from .handoff import decision_text, publish_audit_directory, read_decision_file
 from .report import render_report, validate_plan_label
 
 
@@ -153,23 +154,63 @@ def _summary_json(result: AuditResult, tolerance: Optional[int]) -> dict:
     }
 
 
-def _assess_file(args: argparse.Namespace) -> None:
-    design = read_design_file(args.design)
+def _assess_design(
+    design: Sequence[Stratum], alpha: Fraction, tolerance: int, *, json_output: bool, exact_risk: bool
+) -> Optional[dict]:
     population = sum(item.population for item in design)
     sample = sum(item.sample for item in design)
-    tolerance = args.tolerance_count
-    validate_tolerance(tolerance, population)
+    threshold = tolerance + 1 if tolerance < population else None
+    risk = worst_case(design, threshold).probability if threshold is not None else None
+    supported = risk is None or risk <= alpha
+    if json_output:
+        return {
+            "population": population,
+            "sample": sample,
+            "alpha": _exact_fraction(alpha),
+            "tolerance_count": tolerance,
+            "first_unacceptable": threshold,
+            "maximum_miss_probability": _exact_fraction(risk) if risk is not None else None,
+            "zero_findings_support_tolerance": supported,
+        }
+
     print(f"Population: {population:,} | Planned sample: {sample:,} | Tolerance: {tolerance:,}")
-    print(f"Risk threshold (alpha): {_risk_label(args.alpha)}.")
-    if tolerance == population:
+    print(f"Risk threshold (alpha): {_risk_label(alpha)}.")
+    if risk is None:
         print("No unacceptable total exists because the tolerance is the full lot size.")
-        return
-    threshold = tolerance + 1
-    risk = worst_case(design, threshold).probability
-    print(f"First unacceptable count: {threshold:,}.")
-    print(f"Maximum miss probability: {_risk_label(risk)}.")
-    outcome = "supports tolerance" if risk <= args.alpha else "insufficient evidence"
+    else:
+        print(f"First unacceptable count: {threshold:,}.")
+        print(f"Maximum miss probability: {percent(risk, approximate_prefix='about ')} "
+              f"({risk_relation(risk, alpha)}).")
+        if exact_risk:
+            print(f"Exact maximum miss probability: {_exact_fraction(risk)}.")
+    outcome = "supports tolerance" if supported else "insufficient evidence"
     print(f"If the inspection finds zero exceptions: {outcome}.")
+    return None
+
+
+def _assess_file(args: argparse.Namespace) -> None:
+    primary = read_design_file(args.design)
+    comparison = read_design_file(args.comparison) if args.comparison else None
+    if comparison is not None:
+        validate_comparison_plans(primary, comparison)
+    validate_tolerance(args.tolerance_count, sum(item.population for item in primary))
+
+    options = {"json_output": args.json_output, "exact_risk": args.exact_risk}
+    if comparison is not None and not args.json_output:
+        print("Plan A")
+    first = _assess_design(primary, args.alpha, args.tolerance_count, **options)
+    if comparison is None:
+        if args.json_output:
+            print(json.dumps(first))
+        return
+    if not args.json_output:
+        print("\nPlan B")
+    second = _assess_design(comparison, args.alpha, args.tolerance_count, **options)
+    if first is not None and second is not None:
+        print(json.dumps({
+            "primary": {"plan_id": "A", **first},
+            "comparison": {"plan_id": "B", **second},
+        }))
 
 
 def _summary(result: AuditResult, tolerance: Optional[int] = None) -> None:
@@ -198,17 +239,30 @@ def _summary(result: AuditResult, tolerance: Optional[int] = None) -> None:
 
 
 def _audit_file(args: argparse.Namespace) -> None:
-    plan = read_plan_file(args.plan)
     tolerance = args.tolerance_count
+    if args.output_dir and any((args.certificate, args.report, args.decision)):
+        raise ValueError("--output-dir cannot be combined with --certificate, --report or --decision.")
+    if args.decision and (args.certificate is None or tolerance is None):
+        raise ValueError("Writing --decision requires --certificate and --tolerance-count.")
+    plan = read_plan_file(args.plan)
     if tolerance is not None:
         validate_tolerance(tolerance, sum(item.population for item in plan))
     result = audit(plan, args.alpha)
-    outputs = []
-    if args.certificate:
-        outputs.append((args.certificate, certificate_text(result)))
-    if args.report:
-        outputs.append((args.report, render_report(result, tolerance=tolerance)))
-    _write_outputs(outputs, protected=(args.plan,))
+    if args.output_dir:
+        certificate = certificate_text(result)
+        report = render_report(result, tolerance=tolerance)
+        decision = decision_text(certificate, tolerance) if tolerance is not None else None
+        publish_audit_directory(args.output_dir, certificate, report, decision)
+    else:
+        outputs = []
+        if args.certificate:
+            certificate = certificate_text(result)
+            outputs.append((args.certificate, certificate))
+            if args.decision:
+                outputs.append((args.decision, decision_text(certificate, tolerance)))
+        if args.report:
+            outputs.append((args.report, render_report(result, tolerance=tolerance)))
+        _write_outputs(outputs, protected=(args.plan,))
     if args.json_output:
         print(json.dumps(_summary_json(result, tolerance)))
     else:
@@ -238,27 +292,38 @@ def _compare_files(args: argparse.Namespace) -> None:
         _write_outputs([(args.report, report)], protected=(args.primary, args.comparison))
     if args.json_output:
         print(json.dumps({
-            "primary": {"label": primary_label, **_summary_json(primary, tolerance)},
-            "comparison": {"label": comparison_label, **_summary_json(comparison, tolerance)},
+            "primary": {"plan_id": "A", "label": primary_label, **_summary_json(primary, tolerance)},
+            "comparison": {"plan_id": "B", "label": comparison_label, **_summary_json(comparison, tolerance)},
         }))
     else:
-        print(f"{primary_label} sample allocation")
+        labeled = args.primary_label is not None or args.comparison_label is not None
+        print(f"{'Plan A: ' if labeled else ''}{primary_label} sample allocation")
         _summary(primary, tolerance)
         print()
-        print(f"{comparison_label} sample allocation")
+        print(f"{'Plan B: ' if labeled else ''}{comparison_label} sample allocation")
         _summary(comparison, tolerance)
 
 
 def _verify_file(args: argparse.Namespace) -> None:
-    result = read_certificate(args.certificate)
+    tolerance = args.tolerance_count
+    decision = read_decision_file(args.decision) if args.decision else None
+    if decision is not None:
+        if tolerance is not None and tolerance != decision.tolerance_count:
+            raise ValueError("Expected tolerance differs from the decision record.")
+        tolerance = decision.tolerance_count
+    result = read_certificate(
+        args.certificate, expected_sha256=decision.certificate_sha256 if decision is not None else None
+    )
     if args.alpha is not None and result.alpha != args.alpha:
         raise ValueError(f"Certificate alpha {_risk_label(result.alpha)} "
                          f"differs from expected alpha {_risk_label(args.alpha)}.")
     if args.plan and result.strata != read_plan_file(args.plan):
         raise ValueError("Certificate strata differ from the supplied plan.")
-    tolerance = args.tolerance_count
     if tolerance is not None:
         validate_tolerance(tolerance, sum(item.population for item in result.strata))
+    if args.json_output:
+        print(json.dumps({"certificate_valid": True, **_summary_json(result, tolerance)}))
+        return
     print(f"Verified certificate: upper bound {result.upper.total:,}.")
     print(f"Risk threshold (alpha): {_risk_label(result.alpha)}.")
     if args.plan:
@@ -299,10 +364,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         prog="lotbound", description="Compute exact finite-lot bounds after zero findings."
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    plan = commands.add_parser("assess", help="Assess a sample design before inspection.")
+    plan = commands.add_parser("assess", help="Assess one or two sample designs before inspection.")
     plan.add_argument("design", type=Path)
+    plan.add_argument("comparison", type=Path, nargs="?", help="second design for the same population")
     plan.add_argument("--alpha", type=_decimal_alpha, default=DEFAULT_ALPHA,
                       help="risk threshold as an exact decimal (default: 0.05)")
+    plan.add_argument("--exact-risk", action="store_true",
+                      help="include the full miss-probability fraction in text output")
     plan.set_defaults(handler=_assess_file)
     run = commands.add_parser("audit", help="Compute a bound from a zero-exception CSV plan.")
     run.add_argument("plan", type=Path)
@@ -310,6 +378,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                      help="risk threshold as an exact decimal (default: 0.05)")
     run.add_argument("--certificate", type=Path, help="write a JSON certificate")
     run.add_argument("--report", type=Path, help="write a self-contained HTML report")
+    run.add_argument("--decision", type=Path, help="write a tolerance record for the exported certificate")
+    run.add_argument("--output-dir", type=Path,
+                     help="publish a new directory with the certificate, report and any tolerance record")
     run.set_defaults(handler=_audit_file)
     compare = commands.add_parser("compare", help="Compare two zero-exception plans.")
     compare.add_argument("primary", type=Path)
@@ -320,16 +391,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     compare.add_argument("--primary-label", help="display label for the first plan")
     compare.add_argument("--comparison-label", help="display label for the second plan")
     compare.set_defaults(handler=_compare_files)
-    for command in (run, compare):
-        command.add_argument("--json", action="store_true", dest="json_output",
-                             help="write a machine-readable summary to stdout")
     check = commands.add_parser("verify", help="Validate an exact JSON certificate.")
     check.add_argument("certificate", type=Path)
     check.add_argument("--plan", type=Path, help="verify that the certificate matches this CSV")
+    check.add_argument("--decision", type=Path, help="check a decision record and use its tolerance")
     check.add_argument("--alpha", type=_verification_alpha,
                        help="expected exact risk threshold, as a decimal or fraction")
     check.set_defaults(handler=_verify_file)
     for command in (plan, run, compare, check):
+        command.add_argument("--json", action="store_true", dest="json_output",
+                             help="write a machine-readable summary to stdout")
         command.add_argument("--tolerance-count", type=_tolerance_count, required=command is plan,
                              help="preset maximum acceptable number of exceptions in the lot")
     sample = commands.add_parser("demo", help="Reproduce the bundled warehouse example.")

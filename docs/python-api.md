@@ -20,7 +20,7 @@ The Python `alpha` accepts a `fractions.Fraction` or a string parseable as a fra
 
 If `T` is the largest acceptable count and `T < population`, evaluate the maximum chance of zero findings at `T + 1`.
 A probability at or below `alpha` means the plan can establish that tolerance if the inspection finds zero exceptions. When `T` equals the lot size, no feasible exception count exceeds it, so there is no first unacceptable total to evaluate.
-The chance of zero findings at unacceptable larger totals is no greater.
+For a design that passes, this probability bounds the chance of a supporting decision for every unacceptable lot under the zero-finding rule. [Decision rule and example](method.md#assess-a-preset-tolerance).
 
 ```python
 from fractions import Fraction

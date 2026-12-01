@@ -26,6 +26,12 @@ To see the coverage of the rule, extend it to return the full population as the 
 
 The verifier checks `sum(k)`, feasibility, and the exact probability of each endpoint. For a positive-probability placement, the largest chosen marginal cost must be no greater than the smallest unchosen marginal cost. Within-stratum monotonicity makes this sufficient for global optimality. The verifier then checks the consecutive totals and exact risk crossing. It uses the same combinatorial probability formula and independently checks optimality without rank selection.
 
+## Assess a preset tolerance
+
+For a tolerance `T` below the lot size, the plan passes the risk check when `P*(T + 1) <= alpha`. Its zero-finding upper bound is then at most `T`. Under the decision rule that requires zero findings to support `T`, an unacceptable lot with true allocation `k` and total `K >= T + 1` receives a supporting decision with probability `P0(k) <= P*(K) <= P*(T + 1) <= alpha`.
+
+For an acceptable lot, the chance of zero findings is still `P0(k)` at its actual allocation. In the [small example design](../examples/design.csv) with tolerance 4, putting all four exceptions in Back leaves a single conforming unit for the one Back draw. Zero findings then occur with probability `1/5`. Putting all four exceptions in Front leaves only one conforming unit for four Front draws, so zero findings have probability zero. The same plan passes the risk check at 5% because `P*(5) = 1/25`.
+
 ## Reference checks
 
 The checked-in base R fixture contains 33 probabilities calculated by enumerating admissible allocations and evaluating each with `stats::dhyper`. Pytest compares against those stored values with relative tolerance `3e-13` and requires exact agreement for zero. It also independently enumerates small samples to check coverage. [R hypergeometric reference](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/Hypergeometric.html).

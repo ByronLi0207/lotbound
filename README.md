@@ -10,7 +10,7 @@ PYTHONPATH=src python3 -m lotbound demo
 
 The demo prints upper bounds of **776** and **147** and writes `build/report.html`. [Uneven plan CSV](src/lotbound/data/warehouse-uneven.csv), [proportional plan CSV](src/lotbound/data/warehouse-balanced.csv).
 
-![LotBound bound and decision cards showing 776 and 147 exceptions for two 200-item warehouse sampling plans.](assets/warehouse-report.png)
+![LotBound compares upper bounds of 776 and 147 exceptions after two 200-item inspections, with Returns coverage of 0.2% and 2% and opposite decisions at a 2% tolerance.](assets/warehouse-report.png)
 
 [Download the standalone HTML demo](assets/warehouse-report.html?raw=1) and open it in a browser.
 
@@ -62,21 +62,25 @@ build/demo-venv/bin/lotbound demo --output build/installed-demo
 On Windows, the virtual environment executables are `build/demo-venv/Scripts/python.exe` and `build/demo-venv/Scripts/lotbound.exe`.
 The installed demo prints upper bounds of **776** and **147** and saves the report and certificates in `build/installed-demo`.
 
-## Assess a design before inspection
+## Assess, audit, and verify an example
 
-Use a design CSV with three columns. Save the following as `design.csv`.
-
-```csv
-stratum,population,sample
-Front,5,4
-Back,5,1
-```
+Run these commands from the repository root. The example sets a tolerance of four exceptions and a risk threshold of 5% before inspection, then uses the supplied zero-finding observations. Choose a fresh path for `--output-dir` each time. [Design CSV](examples/design.csv), [zero-finding CSV](examples/plan.csv).
 
 ```sh
-uv run --locked --no-dev lotbound assess design.csv --alpha 0.05 --tolerance-count 4
+uv run --locked --no-dev lotbound assess examples/design.csv --alpha 0.05 --tolerance-count 4
+uv run --locked --no-dev lotbound audit examples/plan.csv --alpha 0.05 --tolerance-count 4 \
+  --output-dir build/inspection
+uv run --locked --no-dev lotbound verify build/inspection/certificate.json \
+  --decision build/inspection/decision.json --plan examples/plan.csv --alpha 0.05 --json
 ```
 
-For a tolerance of 4, the first unacceptable total is **5**. The maximum chance of missing all 5 exceptions is **4% (1/25)**. Since that is within the risk limit of 5%, zero findings would support the tolerance. When `T` equals the lot size, there is no unacceptable total to assess.
+The first unacceptable count is **5**, and its maximum chance of zero findings is **4% (1/25)**. Zero findings would therefore support the tolerance. After zero findings, the audit gives an upper bound of **4** and a first excluded count of **5**. It publishes `certificate.json`, `report.html`, and `decision.json` together. Verification with the record returns `"certificate_valid": true` and `"tolerance_met": true`. If the same bound is evaluated against a tolerance of 3, verification still exits with status 0 and reports `"tolerance_met": false`. [Certificate and decision record](docs/certificate.md).
+
+### Compare designs before inspection
+
+Pass a second design CSV as the next argument to `assess` to evaluate both sample budgets at the same tolerance and alpha. The files must describe the same named strata and populations. Their sample counts and row order can differ. Add `--exact-risk` for the full fractions in text output or `--json` for exact, machine-readable summaries. If `T` equals the lot size, there is no unacceptable total to assess.
+
+For the two warehouse allocations at a tolerance of 200, the maximum chance of missing all 201 exceptions is about **63.82%** for the uneven design and **1.65%** for the proportional design. Whenever a design passes the risk check, its maximum miss chance at `T + 1` bounds the probability that zero findings will support the tolerance for any unacceptable lot. The actual chance of zero findings at an acceptable total still depends on where the exceptions occur. [Decision rule and example](docs/method.md#assess-a-preset-tolerance), [runnable Python comparison](docs/python-api.md#assess-a-plan-before-inspection).
 
 ## Use your own inspection
 
@@ -84,27 +88,13 @@ For a tolerance of 4, the first unacceptable total is **5**. The maximum chance 
 2. Use a complete sampling frame in which every unit in the lot belongs to exactly one stratum. Include unsampled strata. Establish uniform random selection without replacement independently within each stratum and verify that inspection classifies each sampled unit correctly. The CSV records stratum names and counts, so the sampling and classification checks occur separately.
 3. After zero findings, pass `--tolerance-count T` to print the decision or compare the inclusive upper bound with `T` directly. If `upper <= T`, the result supports the tolerance at the stated nominal confidence level under that design. If `upper > T`, the zero findings are insufficient to establish the tolerance.
 
-Prepare a UTF-8 CSV up to 128 KiB with one row per stratum. Use the exact header and column order shown below. LotBound trims leading and trailing whitespace from stratum names before checking uniqueness. Enter zero in the `exceptions` column after a zero-finding inspection. Set `sample` to zero for an unsampled stratum and include it in the population.
+Prepare a UTF-8 CSV up to 128 KiB with one row per stratum. Use the exact headers `stratum,population,sample` for `assess` and `stratum,population,sample,exceptions` for `audit` and `compare`. LotBound trims leading and trailing whitespace from stratum names before checking uniqueness. Enter zero in the `exceptions` column after a zero-finding inspection. Set `sample` to zero for an unsampled stratum and include it in the population.
 
-```csv
-stratum,population,sample,exceptions
-Front,5,4,0
-Back,5,1,0
-```
-
-Save this as `plan.csv`, then run:
-
-```sh
-uv run --locked --no-dev lotbound audit plan.csv --alpha 0.05 --tolerance-count 4 \
-  --certificate build/audit.json --report build/audit.html
-uv run --locked --no-dev lotbound verify build/audit.json --plan plan.csv --alpha 0.05 --tolerance-count 4
-```
-
-This example prints an upper count of **4** and a first excluded count of **5**. The upper bound equals the preset tolerance of 4 and supports it. A tolerance of 3 yields insufficient evidence. `--tolerance-count` accepts any integer from zero through the lot size. The certificate contains exact rational probabilities and placements at both the retained and excluded endpoints. The verifier checks the two placements by local exchange inequalities and recomputes their probabilities without rerunning the allocation search. Verification prints the recorded risk threshold as a percentage and an exact fraction. Keep the preset tolerance in the inspection record and pass it to `verify` to assess the certified bound against it. Use `--plan` and `--alpha` to require a match with the agreed design and threshold. Specify output paths that refer to distinct files from one another and from the input plan. [Certificate fields and verification](docs/certificate.md).
+`--tolerance-count` accepts any integer from zero through the lot size. Keep the preset tolerance in your inspection record. Use `--decision` to evaluate the certified bound against the tolerance in an exported record, or pass `--tolerance-count` directly. Use `--plan` and `--alpha` to require a match with the agreed plan and threshold. The verifier checks the certified placements by local exchange inequalities and recomputes their exact probabilities. [Certificate fields and verification](docs/certificate.md).
 
 ### Compare two plans
 
-Pass two zero-finding CSVs with the same stratum names and population sizes. Sample sizes and row order can differ. The command prints each sample budget and its bound at a shared risk threshold, conditional on the zero-finding outcome under each plan. Add `--report` for a side-by-side report. `--primary-label` and `--comparison-label` accept shareable labels of up to 64 printable characters.
+Pass two zero-finding CSVs with the same stratum names and population sizes. Sample sizes and row order can differ. The command prints each sample budget and its bound at a shared risk threshold, conditional on the zero-finding outcome under each plan. Add `--report` for a side-by-side report. `--primary-label` and `--comparison-label` accept shareable labels of up to 64 printable characters and display them alongside Plan A and Plan B identifiers.
 
 ```sh
 uv run --locked --no-dev lotbound compare src/lotbound/data/warehouse-uneven.csv \
@@ -112,11 +102,7 @@ uv run --locked --no-dev lotbound compare src/lotbound/data/warehouse-uneven.csv
   --primary-label Uneven --comparison-label Proportional --report build/comparison.html
 ```
 
-Add `--json` to `audit` or `compare` for machine-readable summaries, including the tolerance count and decision for each plan. [JSON output fields](docs/certificate.md#cli-json-summaries).
-
-For a Python-based comparison before inspection, when `T` is less than the lot size, evaluate `worst_case(strata, T + 1)` at the first unacceptable count. If its maximum miss probability is at most `alpha`,
-zero findings would put the upper bound at or below `T`. At `T = 200`, the warehouse plans give about **63.82%** for the uneven plan
-and **1.65%** for the proportional plan at 201 exceptions. [Runnable plan assessment](docs/python-api.md#assess-a-plan-before-inspection).
+Add `--json` to `audit`, `compare`, or `verify` for machine-readable summaries, including the tolerance count and decision. [JSON output fields](docs/certificate.md#cli-json-summaries).
 
 ### Python
 
@@ -139,7 +125,7 @@ assert verify(result)
 - The strata cover the whole lot without overlaps. Each stratum's sample is fixed in size, drawn uniformly without replacement and independently of the other strata. Each inspected unit is classified correctly as conforming or exceptional.
 - The result is a one-sided frequentist confidence bound for the total number of exceptional units across the strata. The upper endpoint is inclusive. A total is excluded when its maximum miss probability is at most `alpha`. Across repeated samples under the design, the procedure covers the true count at least `1 - alpha` of the time when any finding yields the full-lot bound.
 - The model covers a single inspection with zero observed exceptions. Positive findings, sequential stopping, unequal selection probabilities within a stratum, measurement error, and weighted severities require different methods.
-- Inputs support 1 to 128 strata and up to 1,000,000 units in total. Use unique, printable stratum names of up to 64 characters. The CLI takes `alpha` as a decimal with up to 12 places. Large arbitrary-total API queries can require large exact integers.
+- Inputs support 1 to 128 strata and up to 1,000,000 units in total. Use unique, printable stratum names of up to 64 characters. The `assess`, `audit`, and `compare` commands take `alpha` as a decimal with up to 12 places. For `verify`, the expected threshold can also be an exact fraction with decimal or `0x` hexadecimal integers. Large fixed-total queries can require large exact integers.
 - The report gives a hypothetical allocation that attains the maximum miss probability. With tied optimal placements, the CSV row order can change the placement shown while the bound and maximum miss probability stay the same. Nominal confidence is exact for CLI decimal thresholds. Miss probabilities are rounded for display, and endpoint labels show their exact relation to alpha. The certificate contains the exact fractions.
 
 ## Method and validation

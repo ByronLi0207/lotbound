@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Assess two designs at a shared tolerance and risk threshold. Report compact risks by default, with exact fractions available in text and JSON.
+- Emit verification JSON that distinguishes certificate validity from tolerance support, and bind optional decision records to the exact certificate bytes.
+- Publish audit bundles in a single directory rename and add ready-to-run CSVs for the assess, audit, and verify workflow.
+- Keep plan identifiers visible alongside custom labels and include per-stratum sampling coverage in the README preview.
+- Test isolated installations from the freshly built source distribution and check the published audit cutoffs against the R-backed reference fixture.
+
 - Assess design-only CSVs before inspection and handle full-lot tolerances without evaluating an infeasible count.
 - Emit JSON summaries, support explicit comparison labels, and verify recorded tolerances and printed exact risk fractions.
 - Label coverage bars for grayscale reading, move the coverage qualification next to the confidence level, and capture a compact README preview.

@@ -4,6 +4,7 @@ import csv
 import json
 import re
 from fractions import Fraction
+from hashlib import sha256
 from io import StringIO
 from itertools import chain
 from pathlib import Path
@@ -26,12 +27,20 @@ _CSV_BYTES = 128 * 1024
 _CERTIFICATE_BYTES = 2 * 1024 * 1024
 
 
-def _read_text(path: Path, limit: int, *, encoding: str = "utf-8-sig") -> str:
+def _read_bytes(path: Path, limit: int) -> bytes:
     with path.open("rb") as source:
         content = source.read(limit + 1)
     if len(content) > limit:
         raise ValueError(f"File exceeds the {limit:,}-byte limit.")
-    return content.decode(encoding)
+    return content
+
+
+def _read_text(path: Path, limit: int, *, encoding: str = "utf-8-sig") -> str:
+    return _read_bytes(path, limit).decode(encoding)
+
+
+def _is_sha256(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
 
 def _read_strata_csv(stream: TextIO, *, observed: bool) -> tuple[Stratum, ...]:
@@ -165,10 +174,16 @@ def _parse_witness(value: object) -> Witness:
     return Witness(tuple(defects), _parse_fraction(record["probability"]))
 
 
-def read_certificate(path: Path) -> AuditResult:
-    """Read and independently check an audit certificate."""
+def read_certificate(path: Path, *, expected_sha256: Optional[str] = None) -> AuditResult:
+    """Independently check an audit certificate and, if set, its expected digest."""
+    content = _read_bytes(path, _CERTIFICATE_BYTES)
+    if expected_sha256 is not None:
+        if not _is_sha256(expected_sha256):
+            raise ValueError("Expected certificate SHA-256 must use 64 lowercase hexadecimal characters.")
+        if sha256(content).hexdigest() != expected_sha256:
+            raise ValueError("Certificate SHA-256 does not match the expected digest.")
     try:
-        payload = json.loads(_read_text(path, _CERTIFICATE_BYTES), object_pairs_hook=_unique_keys)
+        payload = json.loads(content.decode("utf-8-sig"), object_pairs_hook=_unique_keys)
     except (json.JSONDecodeError, RecursionError) as error:
         raise ValueError("Invalid certificate JSON.") from error
     record = _record(payload, "schema_version", "alpha", "strata", "upper", "first_excluded")

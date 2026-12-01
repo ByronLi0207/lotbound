@@ -11,7 +11,7 @@ uv run --locked python scripts/scan_release.py
 
 A source distribution supports installing the package and running the offline demo. Use a Git checkout for the locked environment, history scan, and CI script.
 
-Run the full Ubuntu CI command locally with `UV_PYTHON=3.12 bash scripts/ci.sh`. The command runs tests and the demo, verifies both certificates, builds the package, and compares the installed wheel's demo artifacts with the source results. GitHub Actions runs the same script on Ubuntu ARM64 with Python 3.9, 3.12, and 3.14 and on Ubuntu x86-64 with Python 3.12.
+Run the full Ubuntu CI command locally with `UV_PYTHON=3.12 bash scripts/ci.sh`. The command runs tests and the demo, verifies both certificates, builds the package, and compares demo artifacts from the installed wheel and source distribution with the checkout's results. GitHub Actions runs the same script on Ubuntu ARM64 with Python 3.9, 3.12, and 3.14 and on Ubuntu x86-64 with Python 3.12.
 
 The Windows job runs the locked pytest suite and full Git scan, scans the built archives, and reproduces the demo from the installed wheel. The macOS job runs the CLI tests on its native filesystem. Both jobs use Python 3.12. A separate job regenerates the reference fixture with R 4.5.2.
 
@@ -32,7 +32,7 @@ PYTHONPATH=src python3 scripts/profile_io.py --comparison-report build/stress-re
 node scripts/capture_report.mjs build/report.html build/report-captures build/stress-report.html
 ```
 
-The script captures a compact desktop preview and a 320-pixel view. It checks page and table width with the reference CSV expanded and individual cells in a custom comparison with 64-character labels, million-unit counts, and maximum-precision alpha. To update the README preview, review both PNGs, then copy `build/report-captures/warehouse-report.png` to `assets/warehouse-report.png` and `build/report.html` to `assets/warehouse-report.html`. The workflow checks layout on pushes and pull requests. The `browser_check` input controls it in manually dispatched runs.
+The script captures a desktop preview through the sampling coverage chart and a 320-pixel view. It checks page and table width with the reference CSV expanded and individual cells in a custom comparison with 64-character labels, million-unit counts, and maximum-precision alpha. To update the README preview, review both PNGs, then copy `build/report-captures/warehouse-report.png` to `assets/warehouse-report.png` and `build/report.html` to `assets/warehouse-report.html`. The workflow checks layout on pushes and pull requests. The `browser_check` input controls it in manually dispatched runs.
 
 ## Scan release content
 
