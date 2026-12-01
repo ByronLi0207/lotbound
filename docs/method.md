@@ -77,6 +77,8 @@ All three runs used clean checkouts of `17be748a3565062d6e061b4c4ebc5742695f7ab4
 
 The fixed-total query returns an exact probability with a 137,849-bit numerator and a 245,880-bit denominator. The audit can skip many large combinations with the risk-threshold bound described above. Query time depends on the allocation, the size of the exact integers, and the Python build.
 
+On the same Ubuntu guest and CPython 3.12.13, a clean checkout of `cafec77994dfd3d6dd2a1a458109570bf077cbb7` gave medians of 0.860 ms for the sparse audit, 13.112 ms for the dense audit, and 0.655 s for the fixed-total query. [Raw solver rerun](benchmarks/ubuntu-arm64-python-3.12.13-cafec779-solver.txt).
+
 ## Profile input, report output, and verification
 
 Run the I/O profile from the repository root.
@@ -98,6 +100,8 @@ The measured fixture has **128 strata, 1,000,000 units, and 64-character names**
 
 Wall times use five untraced runs with ordinary filesystem caching. Memory uses a separate `tracemalloc` pass for each phase and counts traced Python allocations during that operation. Fixture generation and the audit calculation are outside these measurements.
 
+The six I/O phases were rerun on the Ubuntu guest with CPython 3.12.13 at `cafec77994dfd3d6dd2a1a458109570bf077cbb7`. Reading and verifying the ordinary certificate took a median of 0.353 ms, and the same certificate padded with JSON whitespace took 2.503 ms. [Raw I/O rerun](benchmarks/ubuntu-arm64-python-3.12.13-cafec779-io.txt).
+
 ### Profile CLI assessment and large-fraction verification
 
 ```sh
@@ -106,7 +110,9 @@ PYTHONPATH=src python3 scripts/profile_io.py --large-exact
 
 Both workloads use one stratum of 1,000,000 units with 500,000 planned draws. Each workload is timed three times without tracing. The assessment launches the real `lotbound assess` CLI with tolerance 99,999 and `alpha = 1/20`. The wall time includes interpreter startup, reading the design CSV, computing the exact maximum miss probability at 100,000 exceptions, and generating the default human-readable decision.
 
-The verification workload reads an unpadded certificate that retains 100,000 exceptions and first excludes 100,001. For this synthetic certificate, alpha is the exact miss probability at 100,001, so equality establishes the exclusion. The measured call parses the JSON and recomputes both exact witness probabilities. Fixture creation is outside the timings. A separate `tracemalloc` run records peak Python allocations during verification.
+The verification workload reads an unpadded 288,285-byte certificate that retains 100,000 exceptions and first excludes 100,001. For this synthetic certificate, alpha is the exact miss probability at 100,001, so equality establishes the exclusion. Both reduced witness denominators are 245,880 bits. The measured call parses the JSON and recomputes both exact witness probabilities. Fixture creation is outside the timings. A separate `tracemalloc` run records peak Python allocations during verification.
+
+A clean Ubuntu 24.04.5 ARM64 guest checkout of `cafec77994dfd3d6dd2a1a458109570bf077cbb7` with CPython 3.12.13 gave median wall times of **0.675 s** for the CLI assessment and **1.367 s** for the large-fraction certificate verification. Verification peaked at 3,726,747 traced Python bytes. [Raw large-exact profile](benchmarks/ubuntu-arm64-python-3.12.13-cafec779-large-exact.txt).
 
 ## License of examples
 

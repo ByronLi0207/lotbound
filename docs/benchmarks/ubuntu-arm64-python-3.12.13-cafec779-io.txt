@@ -1,0 +1,42 @@
+CPython 3.12.13 on Linux aarch64
+OS release Ubuntu 24.04.5 LTS (kernel 6.8.0-147-generic)
+CPU aarch64 (CPU implementer 0x61, part 0x000)
+Git revision cafec77994dfd3d6dd2a1a458109570bf077cbb7
+Git checkout clean
+Design 128 strata, 1,000,000 units and 64-character names.
+Each stratum samples half its population rounded down. Alpha = 1/20.
+Timing uses 5 untraced runs with ordinary filesystem caching.
+Memory is peak traced Python allocation from one separate pass per phase.
+The audit calculation and fixture generation are outside the measurements.
+
+CSV read and validation
+  Individual wall times (s) 0.000469, 0.000263, 0.000239, 0.000234, 0.000252.
+  Median wall time 0.000252 s over 5 runs.
+  Peak traced Python allocations 135,910 bytes.
+
+Read and validate CSV at the byte cap with trailing empty lines
+  Individual wall times (s) 0.005829, 0.005907, 0.005919, 0.005887, 0.006061.
+  Median wall time 0.005907 s over 5 runs.
+  Peak traced Python allocations 655,649 bytes.
+
+Render and atomically write HTML
+  Individual wall times (s) 0.001155, 0.000938, 0.000986, 0.000880, 0.000730.
+  Median wall time 0.000938 s over 5 runs.
+  Peak traced Python allocations 464,935 bytes.
+
+Serialize and atomically write certificate
+  Individual wall times (s) 0.000534, 0.000381, 0.000386, 0.000378, 0.000367.
+  Median wall time 0.000381 s over 5 runs.
+  Peak traced Python allocations 135,320 bytes.
+
+Read, parse and verify certificate
+  Individual wall times (s) 0.000719, 0.000353, 0.000331, 0.000335, 0.000371.
+  Median wall time 0.000353 s over 5 runs.
+  Peak traced Python allocations 2,101,990 bytes.
+
+Read, parse and verify near-cap certificate with trailing JSON whitespace
+  Individual wall times (s) 0.002598, 0.002049, 0.002199, 0.002503, 0.002722.
+  Median wall time 0.002503 s over 5 runs.
+  Peak traced Python allocations 4,229,048 bytes.
+
+Payload sizes in bytes. CSV 9,893, padded CSV 131,072, HTML 91,420, certificate 20,908, padded certificate 2,096,128.

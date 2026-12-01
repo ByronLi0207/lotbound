@@ -1,0 +1,26 @@
+CPython 3.12.13 on Linux aarch64
+OS release Ubuntu 24.04.5 LTS (kernel 6.8.0-147-generic)
+CPU aarch64 (CPU implementer 0x61, part 0x000)
+Git revision cafec77994dfd3d6dd2a1a458109570bf077cbb7
+Git checkout clean
+Design one stratum, 1,000,000 units, and 500,000 planned draws.
+Assessment tolerance 99,999. First unacceptable count 100,000. Alpha = 1/20.
+Timing uses 3 untraced runs for each workload.
+
+CLI assess, including process startup, CSV validation and human-readable output
+  Individual wall times (s) 0.690627, 0.674811, 0.672591.
+  Median wall time 0.674811 s over 3 runs.
+  Verified the first unacceptable count and the supported decision.
+
+Unpadded certificate size 288,285 bytes.
+Retained total 100,000. First excluded total 100,001.
+Certificate alpha equals the exact first-excluded miss probability.
+  At 100,000, numerator 137,849 bits and denominator 245,880 bits.
+  At 100,001, numerator 137,847 bits and denominator 245,880 bits.
+The verifier measures file read, JSON parsing and both exact probability checks.
+Fixture creation is outside the timings. The memory pass tracks Python allocations.
+
+Read, parse and verify the unpadded large-fraction certificate
+  Individual wall times (s) 1.362895, 1.367005, 1.381530.
+  Median wall time 1.367005 s over 3 runs.
+  Peak traced Python allocations 3,726,747 bytes.
