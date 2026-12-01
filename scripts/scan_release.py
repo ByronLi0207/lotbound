@@ -30,6 +30,7 @@ LOCAL_PATH = re.compile(
 )
 EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b", re.ASCII)
 PLACEHOLDER_EMAIL = "noreply" + "@example.com"
+PUBLISHED_EMAIL = "236154802+ByronLi0207" + "@" + "users.noreply.github.com"
 CREDENTIALS = re.compile(
     r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----"
     r"|\b(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})\b"
@@ -149,7 +150,7 @@ class Scanner:
                 name, start, tail = line.rpartition(b" <")
                 email, end, timestamp = tail.partition(b"> ")
                 if start and end:
-                    if email != PLACEHOLDER_EMAIL.encode("ascii"):
+                    if email not in (PLACEHOLDER_EMAIL.encode("ascii"), PUBLISHED_EMAIL.encode("ascii")):
                         self.text(label, email.decode("utf-8", "replace"), identity_email=True)
                     line = name + b" " + timestamp
             lines.append(line)
