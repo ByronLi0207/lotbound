@@ -3,7 +3,8 @@
 import csv
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from datetime import date
 from fractions import Fraction
 from io import StringIO
 from itertools import chain
@@ -31,6 +32,51 @@ _CERTIFICATE_BYTES = 2 * 1024 * 1024
 _INVALID_UTF8 = re.compile(r"[\udc80-\udcff]")
 # Used only after a CSV syntax error, since csv.reader does not expose the field index.
 _CSV_FIELD = re.compile(r' *(?:"(?:""|[^"])*"|[^ ",\r\n][^,\r\n]*|)(,|(?=\r|\n|\Z))')
+
+ARCHIVE_LABELS = (
+    ("receipt_no", "Receipt No"),
+    ("part_no", "Part No"),
+    ("inspection_item", "Inspection Item"),
+    ("inspection_date", "Inspection Date"),
+    ("measurement_unit", "Measurement Unit"),
+    ("checklist_file", "Checklist File"),
+    ("checklist_sha256", "Checklist SHA-256"),
+    ("draw_seed", "Draw Seed"),
+    ("design_file", "Design File"),
+    ("results_file", "Results File"),
+)
+
+
+@dataclass(frozen=True)
+class ArchiveRecord:
+    receipt_no: str
+    part_no: str
+    inspection_item: str
+    inspection_date: str
+    measurement_unit: str
+    checklist_file: str
+    checklist_sha256: str
+    draw_seed: str
+    design_file: str
+    results_file: str
+
+    def __post_init__(self) -> None:
+        for field, label in ARCHIVE_LABELS:
+            value = getattr(self, field)
+            if not isinstance(value, str) or not value or not value.isprintable() or value != value.strip():
+                raise ValueError(f"Invalid {label}. Use nonempty printable text without surrounding spaces.")
+            if field.endswith("_file") and (value in (".", "..") or "/" in value or "\\" in value):
+                raise ValueError(f"Invalid {label}. Use a file name without a directory.")
+        try:
+            normalized_date = date.fromisoformat(self.inspection_date).isoformat()
+        except ValueError:
+            normalized_date = None
+        if normalized_date != self.inspection_date:
+            raise ValueError("Invalid Inspection Date. Use a calendar date in YYYY-MM-DD format.")
+        if re.fullmatch(r"[0-9a-f]{64}", self.checklist_sha256) is None:
+            raise ValueError("Invalid Checklist SHA-256. Use 64 lowercase hexadecimal digits.")
+        if re.fullmatch(r"0|-?[1-9][0-9]*", self.draw_seed) is None:
+            raise ValueError("Invalid Draw Seed. Use an integer string without leading zeroes.")
 
 
 @dataclass(frozen=True)
@@ -103,6 +149,7 @@ def _invalid_csv_encoding(row: list[str], line: int, header: Optional[list[str]]
 
 def read_unit_rows(
     path: Path, required: tuple[str, ...], *, optional: tuple[str, ...] = (),
+    collapse_header_spaces: bool = False,
 ) -> Iterator[CsvRow]:
     """Stream required fields and present optional columns with their source locations."""
     with path.open("r", encoding="utf-8-sig", errors="surrogateescape", newline="") as stream:
@@ -124,7 +171,10 @@ def read_unit_rows(
                 if encoding_error is not None:
                     raise ValueError(f"{path}: {encoding_error}")
                 if header is None:
-                    header = [value.strip().casefold() for value in row]
+                    header = [
+                        (" ".join(value.split()) if collapse_header_spaces else value.strip()).casefold()
+                        for value in row
+                    ]
                     for index, name in enumerate(header):
                         if name in columns:
                             raise ValueError(
@@ -435,7 +485,9 @@ def _witness_record(witness: Optional[Witness]) -> Optional[dict]:
     }
 
 
-def certificate_text(result: AuditResult, tolerance: Optional[int] = None) -> str:
+def certificate_text(
+    result: AuditResult, tolerance: Optional[int] = None, *, archive: Optional[ArchiveRecord] = None,
+) -> str:
     payload = {
         "schema_version": 1,
         "alpha": _fraction_record(result.alpha),
@@ -450,6 +502,11 @@ def certificate_text(result: AuditResult, tolerance: Optional[int] = None) -> st
         validate_tolerance(tolerance, sum(item.population for item in result.strata))
         payload["schema_version"] = 2
         payload["tolerance_count"] = tolerance
+    if archive is not None:
+        if tolerance is None:
+            raise ValueError("An archive certificate requires a preset tolerance.")
+        payload["schema_version"] = 3
+        payload["inspection"] = asdict(archive)
     # ASCII JSON has one UTF-8 byte per character, including the final newline.
     text = json.dumps(payload, ensure_ascii=True, indent=2) + "\n"
     if len(text) > _CERTIFICATE_BYTES:
@@ -502,12 +559,16 @@ def read_audit_record(path: Path) -> tuple[AuditResult, Optional[int]]:
     except (json.JSONDecodeError, RecursionError) as error:
         raise ValueError("Invalid certificate JSON.") from error
     version = payload.get("schema_version") if isinstance(payload, dict) else None
-    if type(version) is not int or version not in (1, 2):
+    if type(version) is not int or version not in (1, 2, 3):
         raise ValueError("Unsupported certificate schema version.")
     fields = ["schema_version", "alpha", "strata", "upper", "first_excluded"]
-    if version == 2:
+    if version >= 2:
         fields.append("tolerance_count")
+    if version == 3:
+        fields.append("inspection")
     record = _record(payload, *fields)
+    if version == 3:
+        ArchiveRecord(**_record(record["inspection"], *(field for field, _ in ARCHIVE_LABELS)))
     strata = record["strata"]
     if not isinstance(strata, list) or not 1 <= len(strata) <= MAX_STRATA:
         raise ValueError("Certificate has invalid strata.")
@@ -521,7 +582,7 @@ def read_audit_record(path: Path) -> tuple[AuditResult, Optional[int]]:
     if not verify(result):
         raise ValueError("Certificate failed its allocation, probability or risk check.")
     tolerance = record.get("tolerance_count")
-    if version == 2:
+    if version >= 2:
         validate_tolerance(tolerance, sum(item.population for item in result.strata))
     return result, tolerance
 

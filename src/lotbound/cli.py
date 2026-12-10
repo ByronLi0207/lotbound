@@ -8,6 +8,7 @@ import os
 import re
 from contextlib import ExitStack
 from fractions import Fraction
+from hashlib import sha256
 from importlib.resources import files
 from io import StringIO
 from itertools import combinations
@@ -22,11 +23,14 @@ from .core import (
 )
 from .display import largest_exception_allocation, nominal_percent, percent, risk_relation
 from .exchange import (
-    _CERTIFICATE_BYTES, _read_text, certificate_text, read_audit_inputs, read_audit_record,
-    read_design_file, read_observations_file, read_plan, read_plan_file, read_population_file,
+    ARCHIVE_LABELS, ArchiveRecord, _CERTIFICATE_BYTES, _read_text, certificate_text,
+    read_audit_inputs, read_audit_record, read_design_file, read_observations_file,
+    read_plan, read_plan_file, read_population_file,
 )
 from .handoff import publish_audit_directory
-from .inspection import OBSERVATION_COLUMNS, UNIT_COLUMNS, draw_checklist, tally_results
+from .inspection import (
+    OBSERVATION_COLUMNS, UNIT_COLUMNS, draw_checklist, read_receipt_details, tally_results,
+)
 from .planner import plan_sample
 from .report import render_report, validate_plan_label
 
@@ -321,9 +325,11 @@ def _plan_sample_file(args: argparse.Namespace) -> None:
         print(f"Maximum miss probability at {witness.total:,} exceptions: {risk} ({relation}).")
 
 
-def _workflow_csv(header: Sequence[str], rows: Iterable[Sequence[object]]) -> str:
+def _workflow_csv(
+    header: Sequence[str], rows: Iterable[Sequence[object]], *, lineterminator: str = "\n",
+) -> str:
     output = StringIO(newline="")
-    writer = csv.writer(output, lineterminator="\n")
+    writer = csv.writer(output, lineterminator=lineterminator)
     writer.writerow(header)
     writer.writerows(rows)
     return output.getvalue()
@@ -485,6 +491,60 @@ def _audit_file(args: argparse.Namespace) -> int:
     return 0
 
 
+def _checklist_hash(path: Path) -> str:
+    digest = sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(64 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _archive_file(args: argparse.Namespace) -> int:
+    checklist_hash = _checklist_hash(args.checklist)
+    lot, rows = tally_results(args.checklist, args.results, args.design)
+    if _checklist_hash(args.checklist) != checklist_hash:
+        raise ValueError(f"{args.checklist}: Checklist changed during reconciliation. Retry with a saved copy.")
+    receipt = read_receipt_details(args.inspection_record, lot)
+    plan = tuple(Stratum(name, count, sample) for name, count, sample, _ in rows)
+    population = sum(item.population for item in plan)
+    inspected = sum(item.sample for item in plan)
+    tolerance = args.tolerance_count
+    validate_tolerance(tolerance, population)
+    findings = sum(exceptions for _, _, _, exceptions in rows)
+    if findings:
+        print("Exceptions found. Follow your inspection procedure.")
+        print(f"Inspected: {inspected:,} of {population:,} units")
+        print(f"Recorded exceptions: {findings:,}. Review {args.results} with the inspection record.")
+        return 1
+
+    archive = ArchiveRecord(
+        **receipt, checklist_file=args.checklist.name, checklist_sha256=checklist_hash,
+        draw_seed=str(args.seed), design_file=args.design.name, results_file=args.results.name,
+    )
+    result = audit(plan, args.alpha)
+    header = (
+        "Decision", *(label for _, label in ARCHIVE_LABELS),
+        "Lot Size (units)", "Inspected (units)", "Exceptions Found (units)", "Upper Bound (units)",
+        "Exception Limit (units)", "Risk Threshold (%)", "Nominal Confidence (%)",
+    )
+    summary_row = (
+        _audit_verdict(result.upper.total, tolerance), *(getattr(archive, key) for key, _ in ARCHIVE_LABELS),
+        population, inspected, findings, result.upper.total, tolerance,
+        nominal_percent(result.alpha).removesuffix("%"), nominal_percent(1 - result.alpha).removesuffix("%"),
+    )
+    summary = "\ufeff" + _workflow_csv(header, [summary_row], lineterminator="\r\n")
+    publish_audit_directory(
+        args.output_dir, certificate_text(result, tolerance, archive=archive),
+        render_report(result, tolerance=tolerance, archive=archive),
+        summary=summary,
+    )
+    _summary(
+        result, tolerance, details=args.details,
+        next_step=f"Archive written to {args.output_dir} (summary.csv, report.html, certificate.json).",
+    )
+    return 0
+
+
 def _compare_files(args: argparse.Namespace) -> None:
     primary_label = (
         "Primary" if args.primary_label is None else validate_plan_label(args.primary_label)
@@ -630,6 +690,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     run.add_argument("--output-dir", type=Path,
                      help="publish the JSON certificate and HTML report in a new directory")
     run.set_defaults(handler=_audit_file)
+    archive = commands.add_parser("archive", help="Save a zero-finding audit with its receiving record.")
+    archive.add_argument("checklist", type=Path, help="checklist CSV from draw")
+    archive.add_argument("results", type=Path, help="unit results CSV accepted by tally")
+    archive.add_argument("--design", type=Path, required=True, help="same design CSV used with draw")
+    archive.add_argument("--inspection-record", type=Path, required=True, help="one-row receiving record CSV")
+    archive.add_argument("--seed", action=_StoreOnce, type=int, required=True, help="seed recorded at the draw")
+    archive.add_argument("--alpha", action=_StoreOnce, type=_decimal_alpha, default=DEFAULT_ALPHA,
+                         help="risk threshold as an exact decimal (default: 0.05)")
+    archive.add_argument("--tolerance-count", action=_StoreOnce, type=_tolerance_count, required=True,
+                         help="preset maximum acceptable number of exceptions in the lot")
+    archive.add_argument("--output-dir", type=Path, required=True,
+                         help="write summary.csv, report.html and certificate.json to a new directory")
+    archive.set_defaults(handler=_archive_file)
     compare = commands.add_parser("compare", help="Compare two zero-exception plans.")
     compare.add_argument("primary", type=Path)
     compare.add_argument("comparison", type=Path)
@@ -657,7 +730,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     sample = commands.add_parser("demo", help="Reproduce the bundled warehouse example.")
     sample.add_argument("--output", type=Path, default=Path("build"), help="output directory")
     sample.set_defaults(handler=_demo)
-    for command in (plan, planner, run, compare, check, sample):
+    for command in (plan, planner, run, archive, compare, check, sample):
         command.add_argument("--details", action="store_true", help="show risk calculation details")
     args = parser.parse_args(argv)
     try:

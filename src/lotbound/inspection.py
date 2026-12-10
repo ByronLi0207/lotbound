@@ -1,6 +1,8 @@
 """Draw unit checklists and reconcile completed inspections."""
 
 from collections import Counter
+from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 from random import Random
 from typing import Iterator, Optional
@@ -10,6 +12,38 @@ from .exchange import CsvLocation, read_unit_rows, read_workflow_design
 
 UNIT_COLUMNS = ("lot_id", "stratum", "unit_id")
 OBSERVATION_COLUMNS = ("stratum", "population", "sample", "exceptions")
+_RECEIPT_FIELDS = ("receipt no", "part no", "inspection item", "inspection date", "measurement unit")
+
+
+def read_receipt_details(path: Path, lot: Optional[str]) -> dict[str, str]:
+    """Read the one receiving record for a reconciled checklist."""
+    with closing(read_unit_rows(path, _RECEIPT_FIELDS, collapse_header_spaces=True)) as rows:
+        row = next(rows, None)
+        if row is None:
+            raise ValueError(f"{path}: Add one inspection record below the CSV header.")
+        extra = next(rows, None)
+        if extra is not None:
+            raise ValueError(f"{extra.location('receipt no')}: Keep one inspection record per file.")
+    for name in _RECEIPT_FIELDS:
+        if not row[name].isprintable():
+            raise ValueError(f"{row.location(name)}: Enter a value using printable characters.")
+    if lot is None:
+        raise ValueError(f"{row.location('receipt no')}: Use a checklist with at least one selected unit.")
+    if row["receipt no"] != lot:
+        raise ValueError(
+            f"{row.location('receipt no')}: Receipt {row['receipt no']!r} differs from checklist lot {lot!r}. "
+            "Use the inspection record for the checklist lot."
+        )
+    values = {name.replace(" ", "_"): row[name] for name in _RECEIPT_FIELDS}
+    for pattern in ("%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y"):
+        try:
+            values["inspection_date"] = datetime.strptime(row["inspection date"], pattern).date().isoformat()
+        except ValueError:
+            continue
+        return values
+    raise ValueError(
+        f"{row.location('inspection date')}: Enter a valid date as YYYY-MM-DD, YYYY/MM/DD, or M/D/YYYY."
+    )
 
 
 def _read_lot_units(

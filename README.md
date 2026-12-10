@@ -49,6 +49,7 @@ Run these from the repository root. Use a new path for each checklist, tally CSV
 | Draw a checklist | `lotbound draw examples/unit-frame.csv examples/design.csv --seed 2026 --output build/checklist.csv` | [Draw a checklist](docs/guide.md#draw-and-tally-a-checklist) |
 | Turn checklist results into counts | `lotbound tally build/checklist.csv examples/unit-results.csv --design examples/design.csv --output build/observations.csv` | [Tally the results](docs/guide.md#draw-and-tally-a-checklist) |
 | Save a report and certificate | `lotbound audit src/lotbound/data/warehouse-balanced.csv --design examples/warehouse-balanced.csv --alpha 0.05 --tolerance-count 200 --output-dir build/warehouse-audit` | [Publish an audit](docs/guide.md#quickstart) |
+| File a receiving inspection | `lotbound archive build/receiving/checklist.csv build/receiving/results.csv --design build/receiving/design.csv --inspection-record examples/receiving-inspection.csv --seed 20261210 --alpha 0.05 --tolerance-count 3 --output-dir build/receiving/archive` | [Archive a receiving inspection](docs/guide.md#archive-a-receiving-inspection) |
 | Verify a certificate against the inspection counts | `lotbound verify build/warehouse-audit/certificate.json --plan src/lotbound/data/warehouse-balanced.csv --alpha 0.05 --tolerance-count 200` | [Verify the result](docs/guide.md#quickstart) |
 | Reproduce the warehouse report | `lotbound demo --output build/warehouse-demo` | [Run the warehouse demo](docs/guide.md#check-the-warehouse-certificates) |
 
@@ -70,7 +71,7 @@ See the [SECOM line-test case](docs/case-secom.md) for a spot check with real ma
 - Sample randomly without replacement within each group and independently across groups. Classify each sampled unit correctly.
 - Include 1 to 128 groups and up to 1,000,000 units. Keep unsampled groups with `sample` set to zero.
 - A completed zero-finding audit exits 0 even if the evidence is insufficient.
-- An audit with valid positive findings exits 1 and directs you to your inspection procedure without writing result files. Invalid input exits 2.
+- An audit or archive with valid positive findings exits 1 and directs you to your inspection procedure without writing result files. Invalid input exits 2.
 
 ## Tests
 

@@ -6,6 +6,7 @@ from typing import Optional
 
 from .core import AuditResult, validate_comparison, validate_tolerance
 from .display import largest_exception_allocation, nominal_percent, percent, risk_relation
+from .exchange import ARCHIVE_LABELS, ArchiveRecord
 
 
 _CSS = """
@@ -352,6 +353,20 @@ Whole lot,{population},{stratum.sample},0</code></pre>
       </section>"""
 
 
+def _inspection_record(record: ArchiveRecord) -> str:
+    fields = "\n".join(
+        f"        <div><dt>{label}</dt><dd><bdi>{escape(getattr(record, field))}</bdi></dd></div>"
+        for field, label in ARCHIVE_LABELS
+    )
+    return f"""
+    <section class="module supplemental" aria-labelledby="inspection-heading">
+      <h2 id="inspection-heading">Inspection record</h2>
+      <dl class="decision-results">
+{fields}
+      </dl>
+    </section>"""
+
+
 def render_report(
     result: AuditResult,
     *,
@@ -361,8 +376,9 @@ def render_report(
     reference: Optional[AuditResult] = None,
     primary_label: Optional[str] = None,
     comparison_label: Optional[str] = None,
+    archive: Optional[ArchiveRecord] = None,
 ) -> str:
-    """Render an audit with optional comparison, plan labels, tolerance, and SRS reference."""
+    """Render an audit with optional comparison, reference, or inspection record."""
     compared = comparison is not None
     default_primary, default_comparison = (
         ("Uneven", "Proportional") if synthetic else ("Primary", "Comparison")
@@ -467,12 +483,17 @@ def render_report(
         if max_sampling_rate
         else "Each stratum has zero sampled units."
     )
+    page_title = "LotBound | Zero-exception audit"
+    inspection = ""
+    if archive is not None:
+        page_title += f" | {escape(archive.receipt_no)}"
+        inspection = _inspection_record(archive)
     return f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>LotBound | Zero-exception audit</title>
+  <title>{page_title}</title>
   <link rel="icon" href="data:,">
   <style>{_CSS}</style>
 </head>
@@ -486,7 +507,7 @@ def render_report(
     </div>
     {comparison_verdicts}
     <section class="bounds{' compared' if compared else ''}" aria-label="Audit upper bounds">{cards}
-    </section>
+    </section>{inspection}
     {supplemental}
     <div class="details">
       <section class="module" aria-labelledby="sampling-heading">

@@ -6,6 +6,7 @@ import os
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Optional
 _LINUX_AT_FDCWD = -100
 _LINUX_RENAME_NOREPLACE = 1
 _MACOS_RENAME_EXCL = 0x00000004
@@ -60,9 +61,13 @@ def _rename_new_directory(source: Path, destination: Path) -> None:
     raise OSError(code, os.strerror(code), destination_name)
 
 
-def publish_audit_directory(destination: Path, certificate: str, report: str) -> None:
+def publish_audit_directory(
+    destination: Path, certificate: str, report: str, *, summary: Optional[str] = None,
+) -> None:
     """Publish a complete audit bundle with one exclusive sibling directory rename."""
     files = {"certificate.json": certificate, "report.html": report}
+    if summary is not None:
+        files["summary.csv"] = summary
 
     _require_new_destination(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
