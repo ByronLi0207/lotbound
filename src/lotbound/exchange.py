@@ -149,7 +149,8 @@ def _invalid_csv_encoding(row: list[str], line: int, header: Optional[list[str]]
 
 def read_unit_rows(
     path: Path, required: tuple[str, ...], *, optional: tuple[str, ...] = (),
-    collapse_header_spaces: bool = False,
+    collapse_header_spaces: bool = False, aliases: Optional[dict[str, str]] = None,
+    skip_blank_rows: bool = False,
 ) -> Iterator[CsvRow]:
     """Stream required fields and present optional columns with their source locations."""
     with path.open("r", encoding="utf-8-sig", errors="surrogateescape", newline="") as stream:
@@ -167,6 +168,8 @@ def read_unit_rows(
                     break
                 if len(record) == 1 and not record[0].strip():
                     continue
+                if skip_blank_rows and not any(value.strip() for value in row):
+                    continue
                 encoding_error = _invalid_csv_encoding(row, line, header)
                 if encoding_error is not None:
                     raise ValueError(f"{path}: {encoding_error}")
@@ -176,9 +179,11 @@ def read_unit_rows(
                         for value in row
                     ]
                     for index, name in enumerate(header):
+                        if aliases is not None:
+                            name = aliases.get(name, name)
                         if name in columns:
                             raise ValueError(
-                                f"{CsvLocation(path, line, index + 1, name)}: "
+                                f"{CsvLocation(path, line, index + 1, header[index])}: "
                                 "duplicate header. Give each column a unique name."
                             )
                         columns[name] = index

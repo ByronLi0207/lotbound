@@ -32,7 +32,8 @@ from .inspection import (
     OBSERVATION_COLUMNS, UNIT_COLUMNS, draw_checklist, read_receipt_details, tally_results,
 )
 from .planner import plan_sample
-from .report import render_report, validate_plan_label
+from .report import render_report, render_weekly_handoff, validate_plan_label
+from .weekly import weekly_handoff
 
 
 class _StoreOnce(argparse.Action):
@@ -550,6 +551,25 @@ def _archive_file(args: argparse.Namespace) -> int:
     return 0
 
 
+def _weekly_file(args: argparse.Namespace) -> None:
+    output_format = args.output.suffix.casefold()
+    if output_format not in (".csv", ".html"):
+        raise ValueError(f"{args.output}: Choose a .csv or .html output file.")
+    conclusion, metadata, columns, rows = weekly_handoff(args.records, args.counts, args.alpha)
+    if output_format == ".csv":
+        text = "\ufeff" + _workflow_csv(
+            ("Metadata", "Value"), [*metadata, (), columns, *rows], lineterminator="\r\n",
+        )
+    else:
+        text = render_weekly_handoff(conclusion, metadata, columns, rows)
+    _write_outputs(
+        [(args.output, text)], protected=(args.records, args.counts),
+        publish=lambda staged, path: _publish_new_workflow_csv(staged, path, "Weekly handoff file"),
+    )
+    print(conclusion)
+    print(f"Weekly handoff written to {args.output}.")
+
+
 def _compare_files(args: argparse.Namespace) -> None:
     primary_label = (
         "Primary" if args.primary_label is None else validate_plan_label(args.primary_label)
@@ -708,6 +728,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     archive.add_argument("--output-dir", type=Path, required=True,
                          help="write summary.csv, report.html and certificate.json to a new directory")
     archive.set_defaults(handler=_archive_file)
+    weekly = commands.add_parser("weekly", help="Summarize reconciled receipts for weekly handoff.")
+    weekly.add_argument("records", type=Path, help="CSV with one inspection record and preset limit per receipt")
+    weekly.add_argument("counts", type=Path, help="CSV with receipt IDs and reconciled pallet counts from tally")
+    weekly.add_argument("--alpha", action=_StoreOnce, type=_decimal_alpha, default=DEFAULT_ALPHA,
+                        help="shared preset risk threshold as an exact decimal (default: 0.05)")
+    weekly.add_argument("--output", type=Path, required=True, help="write one .csv or .html handoff file")
+    weekly.set_defaults(handler=_weekly_file)
     compare = commands.add_parser("compare", help="Compare two zero-exception plans.")
     compare.add_argument("primary", type=Path)
     compare.add_argument("comparison", type=Path)

@@ -2,7 +2,7 @@
 
 from fractions import Fraction
 from html import escape
-from typing import Optional
+from typing import Optional, Sequence
 
 from .core import AuditResult, validate_comparison, validate_tolerance
 from .display import largest_exception_allocation, nominal_percent, percent, risk_relation
@@ -547,6 +547,66 @@ def render_report(
       <p>The miss probability is the chance of finding zero exceptions. Endpoint decisions
         compare exact probabilities with the risk threshold.</p>
     </section>
+  </main>
+</body>
+</html>
+"""
+
+
+def render_weekly_handoff(
+    conclusion: str,
+    metadata: Sequence[tuple[str, str]],
+    columns: Sequence[str],
+    rows: Sequence[Sequence[object]],
+) -> str:
+    """Render a standalone handoff with one row per receipt."""
+    fields = "\n".join(
+        f"        <div><dt>{escape(label)}</dt><dd><bdi>{escape(value)}</bdi></dd></div>"
+        for label, value in metadata
+    )
+    headings = "".join(f'<th scope="col">{escape(column)}</th>' for column in columns)
+    body = []
+    for receipt, *values in rows:
+        cells = "".join(
+            "<td></td>" if value is None else f"<td><bdi>{escape(str(value))}</bdi></td>"
+            for value in values
+        )
+        body.append(f'          <tr><th scope="row"><bdi>{escape(str(receipt))}</bdi></th>{cells}</tr>')
+    body_rows = "\n".join(body)
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LotBound | Weekly receiving handoff</title>
+  <link rel="icon" href="data:,">
+  <style>{_CSS}
+    .weekly-table {{ overflow-x: auto; }}
+    .weekly-table table {{ min-width: 38rem; table-layout: auto; }}
+    .weekly-table td {{ white-space: normal; overflow-wrap: anywhere; }}
+  </style>
+</head>
+<body>
+  <main>
+    <header>LotBound</header>
+    <div class="intro">
+      <h1>Weekly receiving handoff</h1>
+      <p><strong>{escape(conclusion)}</strong></p>
+      <dl class="decision-results">
+{fields}
+      </dl>
+    </div>
+    <div class="weekly-table" role="region" aria-labelledby="receipt-table-caption" tabindex="0">
+      <table>
+        <caption class="sr-only" id="receipt-table-caption">Inspection decisions by receipt</caption>
+        <thead>
+          <tr>{headings}</tr>
+        </thead>
+        <tbody>
+{body_rows}
+        </tbody>
+      </table>
+    </div>
   </main>
 </body>
 </html>

@@ -7,7 +7,7 @@ from pathlib import Path
 from random import Random
 from typing import Iterator, Optional
 
-from .exchange import CsvLocation, read_unit_rows, read_workflow_design
+from .exchange import CsvLocation, CsvRow, read_unit_rows, read_workflow_design
 
 
 UNIT_COLUMNS = ("lot_id", "stratum", "unit_id")
@@ -35,12 +35,16 @@ def read_receipt_details(path: Path, lot: Optional[str]) -> dict[str, str]:
             "Use the inspection record for the checklist lot."
         )
     values = {name.replace(" ", "_"): row[name] for name in _RECEIPT_FIELDS}
+    values["inspection_date"] = inspection_date(row)
+    return values
+
+
+def inspection_date(row: CsvRow) -> str:
     for pattern in ("%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y"):
         try:
-            values["inspection_date"] = datetime.strptime(row["inspection date"], pattern).date().isoformat()
+            return datetime.strptime(row["inspection date"], pattern).date().isoformat()
         except ValueError:
             continue
-        return values
     raise ValueError(
         f"{row.location('inspection date')}: Enter a valid date as YYYY-MM-DD, YYYY/MM/DD, or M/D/YYYY."
     )
