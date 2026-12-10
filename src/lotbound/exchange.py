@@ -114,6 +114,79 @@ def read_design_file(path: Path) -> tuple[Stratum, ...]:
     return _read_strata_file(path, observed=False)
 
 
+def read_population_file(path: Path) -> tuple[Stratum, ...]:
+    """Read a population export with stratum and population columns."""
+    try:
+        stream = StringIO(_read_text(path, _CSV_BYTES), newline="")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{path}: expected a UTF-8 CSV file.") from error
+    except ValueError as error:
+        raise ValueError(f"{path}: {error}") from error
+
+    reader = csv.reader(stream, strict=True)
+
+    def records() -> Iterator[tuple[int, list[str]]]:
+        line = 1
+        for row in reader:
+            if row and (len(row) > 1 or row[0].strip()):
+                yield line, row
+            line = reader.line_num + 1
+
+    source = records()
+    required = ("stratum", "population")
+    lines = []
+    try:
+        header_line, header = next(source, (1, []))
+        columns = {}
+        for index, cell in enumerate(header):
+            name = cell.strip().casefold()
+            if name in columns:
+                raise ValueError(f"CSV line {header_line}, column {index + 1}: duplicate header {name!r}.")
+            columns[name] = index
+        for name in required:
+            if name not in columns:
+                raise ValueError(f"CSV line {header_line}, column {name!r}: missing required header.")
+
+        def strata() -> Iterator[Stratum]:
+            for line, row in source:
+                if len(row) > len(header):
+                    raise ValueError(
+                        f"CSV line {line}, column {len(header) + 1}: unexpected field. "
+                        'Put comma-grouped counts in double quotes, for example "1,250".'
+                    )
+                for name in required:
+                    index = columns[name]
+                    if index >= len(row):
+                        raise ValueError(f"CSV line {line}, column {index + 1} ({name!r}): missing field.")
+                index = columns["population"]
+                count = row[index].strip()
+                if re.fullmatch(r"[0-9]{1,7}|[0-9]{1,3}(?:,[0-9]{3}){1,2}", count):
+                    population = int(count.replace(",", ""))
+                    if population > 0:
+                        lines.append(line)
+                        yield Stratum(row[columns["stratum"]].strip(), population, 0)
+                        continue
+                raise ValueError(
+                    f"CSV line {line}, column {index + 1} ('population'): "
+                    "expected a positive integer, optionally with comma thousands separators."
+                )
+
+        return _validated_strata(strata(), locate_errors=True)
+    except _StrataValidationError as error:
+        if error.index is None:
+            raise ValueError(
+                f"{path}: CSV line {header_line + 1}, column 'stratum': expected at least one data row."
+            ) from None
+        detail = str(error)
+        if error.previous_index is not None:
+            detail += f" (first appeared on line {lines[error.previous_index]})"
+        raise ValueError(f"{path}: CSV line {lines[error.index]}: {detail}.") from None
+    except csv.Error as error:
+        raise ValueError(f"{path}: invalid CSV at line {reader.line_num}: {error}.") from None
+    except ValueError as error:
+        raise ValueError(f"{path}: {error}") from None
+
+
 def _fraction_record(value: Fraction) -> dict:
     return {
         "numerator_hex": format(value.numerator, "x"),

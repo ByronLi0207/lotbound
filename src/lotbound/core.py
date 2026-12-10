@@ -222,6 +222,13 @@ def _worst_case(strata: tuple[Stratum, ...], defects: int) -> Witness:
     return Witness(allocation, _probability(strata, allocation))
 
 
+def _excludes(strata: tuple[Stratum, ...], allocation: tuple[int, ...], alpha: Fraction) -> bool:
+    # P(0) <= exp(-sum(n*k/N)) <= 2**(-sum(floor(n*k/N))). Check the
+    # cheap rational upper bound before computing large exact combinations.
+    exponent = sum(s.sample * k // s.population for s, k in zip(strata, allocation))
+    return (alpha.numerator << exponent) >= alpha.denominator or _probability(strata, allocation) <= alpha
+
+
 def worst_case(strata: Iterable[Stratum], defects: int) -> Witness:
     """Maximize the probability of zero findings at a fixed exception total."""
     strata = _validated_strata(strata)
@@ -254,11 +261,7 @@ def audit(strata: Iterable[Stratum], alpha: Union[Fraction, str] = DEFAULT_ALPHA
     while lo + 1 < hi:
         middle = (lo + hi) // 2
         allocation = _allocation(strata, middle)
-        # P(0) <= exp(-sum(n*k/N)) <= 2**(-sum(floor(n*k/N))). Check the
-        # cheap rational upper bound before computing large exact combinations.
-        exponent = sum(s.sample * k // s.population for s, k in zip(strata, allocation))
-        tail_excluded = (alpha.numerator << exponent) >= alpha.denominator
-        if tail_excluded or _probability(strata, allocation) <= alpha:
+        if _excludes(strata, allocation, alpha):
             hi = middle
         else:
             lo = middle

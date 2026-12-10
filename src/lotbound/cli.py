@@ -1,12 +1,14 @@
 """Command-line workflows for offline inspection reports and certificates."""
 
 import argparse
+import csv
 import json
 import os
 import re
 from contextlib import ExitStack
 from fractions import Fraction
 from importlib.resources import files
+from io import StringIO
 from itertools import combinations
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,9 +21,10 @@ from .core import (
 from .display import nominal_percent, percent, risk_relation
 from .exchange import (
     _CERTIFICATE_BYTES, _read_text, certificate_text, read_certificate, read_design_file, read_plan,
-    read_plan_file,
+    read_plan_file, read_population_file,
 )
 from .handoff import decision_text, publish_audit_directory, read_decision_file
+from .planner import plan_sample
 from .report import render_report, validate_plan_label
 
 
@@ -234,6 +237,32 @@ def _assess_file(args: argparse.Namespace) -> None:
         _print_assessment(second, exact_risk=args.exact_risk)
 
 
+def _plan_sample_file(args: argparse.Namespace) -> None:
+    result = plan_sample(read_population_file(args.populations), args.tolerance_count, args.alpha)
+    if args.design_out is not None:
+        output = StringIO(newline="")
+        writer = csv.writer(output, lineterminator="\n")
+        writer.writerow(("stratum", "population", "sample"))
+        writer.writerows((s.name, s.population, s.sample) for s in result.strata)
+        _write_outputs([(args.design_out, output.getvalue())], protected=[args.populations])
+
+    population = sum(s.population for s in result.strata)
+    sample = sum(s.sample for s in result.strata)
+    print(f"Population: {population:,} | Minimum sample: {sample:,} | Tolerance: {result.tolerance_count:,}")
+    print(f"Risk threshold (alpha): {_risk_label(result.alpha)}.")
+    witness = result.first_unacceptable
+    if witness is None:
+        print("No unacceptable total exists because the tolerance is the full lot size.")
+    else:
+        risk = percent(witness.probability, approximate_prefix="about ")
+        relation = risk_relation(witness.probability, result.alpha)
+        print(f"Maximum miss probability at {witness.total:,} exceptions: {risk} ({relation}).")
+    print("Sample by stratum:")
+    for stratum in result.strata:
+        print(f"  {stratum.name}: {stratum.sample:,}")
+    print("If the inspection finds zero exceptions: supports tolerance.")
+
+
 def _summary(result: AuditResult, tolerance: Optional[int] = None) -> None:
     population = sum(item.population for item in result.strata)
     sample = sum(item.sample for item in result.strata)
@@ -405,6 +434,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     plan.add_argument("--exact-risk", action="store_true",
                       help="include the full miss-probability fraction in text output")
     plan.set_defaults(handler=_assess_file)
+    planner = commands.add_parser("plan", help="Find the smallest sample for a zero-finding inspection.")
+    planner.add_argument("populations", type=Path, help="CSV with stratum and population columns")
+    planner.add_argument("--alpha", type=_decimal_alpha, default=DEFAULT_ALPHA,
+                         help="risk threshold as an exact decimal (default: 0.05)")
+    planner.add_argument("--tolerance-count", type=_tolerance_count, required=True,
+                         help="maximum acceptable number of exceptions in the lot")
+    planner.add_argument("--design-out", type=Path, help="write a design CSV for assess or audit --design")
+    planner.set_defaults(handler=_plan_sample_file)
     run = commands.add_parser("audit", help="Compute a bound from a zero-exception CSV plan.")
     run.add_argument("plan", type=Path)
     run.add_argument("--design", type=Path, help="check the observed plan against this preset design CSV")

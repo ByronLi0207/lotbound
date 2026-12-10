@@ -71,6 +71,30 @@ Worst-case placement at this count:
 If the inspection finds zero exceptions: supports tolerance.
 ```
 
+### Find the minimum sample
+
+`plan` finds the smallest sample that would support the tolerance if the
+inspection finds zero exceptions. The input has `stratum,population` columns.
+Headers are case-insensitive and comma-grouped counts must be quoted.
+
+```sh
+lotbound plan examples/warehouse-populations.csv --tolerance-count 160 --design-out design.csv
+```
+
+```text
+Population: 8,000 | Minimum sample: 147 | Tolerance: 160
+Risk threshold (alpha): 5% (exactly 1/20).
+Maximum miss probability at 161 exceptions: about 4.942794% (below alpha).
+Sample by stratum:
+  Receiving: 84
+  Reserve: 40
+  Pick faces: 18
+  Returns: 5
+If the inspection finds zero exceptions: supports tolerance.
+```
+
+`--alpha` defaults to `0.05`. The optional `--design-out` CSV can be used with `assess` or `audit --design`.
+
 ## Assumptions
 
 - Each stratum is sampled by simple random sampling without replacement, independently of the others, from a complete list of its units.
