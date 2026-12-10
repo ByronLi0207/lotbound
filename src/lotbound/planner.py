@@ -85,6 +85,9 @@ class _DrawGain:
     index: int
 
     def __lt__(self, other: "_DrawGain") -> bool:
+        # Equal-sized strata can share the cached gain calculation.
+        if self.multiplier is other.multiplier and self.exponent == other.exponent:
+            return self.index < other.index
         # Highest gain first. Compare certified intervals before building
         # large exact powers. All entries in the heap use the same threshold.
         if other.upper is not None and self.lower > other.upper:
@@ -114,11 +117,16 @@ def _minimum_at_threshold(
     def power_bounds(exponent: int) -> tuple[int, int]:
         return _scaled_power(threshold, exponent), _scaled_power(threshold, exponent, round_up=True)
 
-    def gain(index: int) -> _DrawGain:
-        multiplier, exponent = _gain_parts(strata[index].population, samples[index], threshold)
+    @lru_cache(maxsize=None)
+    def gain_values(population: int, sample: int) -> tuple[Fraction, int, Fraction, Optional[Fraction]]:
+        multiplier, exponent = _gain_parts(population, sample, threshold)
         low, high = power_bounds(exponent)
         scaled = multiplier * _POWER_SCALE
-        return _DrawGain(multiplier, exponent, threshold, scaled / high, scaled / low if low else None, index)
+        return multiplier, exponent, scaled / high, scaled / low if low else None
+
+    def gain(index: int) -> _DrawGain:
+        multiplier, exponent, low, high = gain_values(strata[index].population, samples[index])
+        return _DrawGain(multiplier, exponent, threshold, low, high, index)
 
     available = [
         gain(index) for index, (sample, limit) in enumerate(zip(samples, upper)) if sample < limit
@@ -164,7 +172,7 @@ def _find_design(
     # At most K-1 factors exceed a minimizing threshold t. At least
     # total - budget/(1-t) exceed it, giving the following lower bound.
     threshold_low = 1 - Fraction(budget, total - defects + 1)
-    candidates = []
+    candidates = set()
     for s, lo, hi in zip(strata, lower, upper):
         for sample in range(max(1, lo), hi + 1):
             first = max(sample + 1, s.population - defects + 1, ceil(sample / (1 - threshold_low)))
@@ -172,7 +180,7 @@ def _find_design(
                 s.population, floor(sample / (1 - threshold_high))
             )
             if first <= last:
-                candidates.append((sample, first, last))
+                candidates.add((sample, first, last))
 
     def search(
         ranges: list[tuple[int, int, int]], known: Optional[tuple[Fraction, Fraction]] = None,
@@ -209,7 +217,7 @@ def _find_design(
                 above.append((n, max(first, split + 1), last))
         return search(below) or search(above, known)
 
-    return search(candidates)
+    return search(list(candidates))
 
 
 def plan_sample(strata: Iterable[Stratum], tolerance: int, alpha: Fraction) -> AssessmentResult:

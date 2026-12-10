@@ -14,7 +14,7 @@ Each witness contains `defects`, an array of integer counts in strata order, and
 
 Run `lotbound verify certificate.json` to check feasibility, exact probabilities, allocation optimality, and the risk boundary. Verification prints the recorded risk threshold as a percentage and an exact fraction. To pin the threshold, pass a decimal with up to 12 places, such as `--alpha 0.05`, or copy the printed exact fraction, such as `--alpha 1/20` or a fraction with `0x` hexadecimal components. The `assess`, `audit`, and `compare` commands accept only the decimal form. Add `--plan plan.csv` to require the same ordered strata as the original plan.
 
-Use `--alpha-file PATH` when the expected exact threshold is too long for a shell argument. The file is UTF-8, up to 2 MiB, and contains one value in the same form accepted by `--alpha`. Use `0x` notation for fraction components longer than 309 decimal digits. Surrounding whitespace is allowed. Supply one expected-alpha option. In the [quickstart](../README.md#quickstart), a file containing the threshold from the inspection record can be used as follows.
+Use `--alpha-file PATH` when the expected exact threshold is too long for a shell argument. The file is UTF-8, up to 2 MiB, and contains one value in the same form accepted by `--alpha`. Use `0x` notation for fraction components longer than 309 decimal digits. Surrounding whitespace is allowed. Supply one expected-alpha option. After following the [quickstart](guide.md#quickstart), a file containing the threshold from the inspection record can be used as follows.
 
 ```sh
 printf '%s\n' '1/20' > build/agreed-alpha.txt
@@ -38,7 +38,7 @@ The decision record is a UTF-8 JSON object up to 4 KiB with exactly three fields
 | `tolerance_count` | Preset integer tolerance from zero through the lot size. |
 | `certificate_sha256` | SHA-256 digest of the original certificate bytes, encoded as 64 lowercase hexadecimal characters. |
 
-Pin the agreed plan, alpha, and tolerance independently from the inspection record. For the [README quickstart](../README.md#quickstart), run:
+Pin the agreed plan, alpha, and tolerance independently from the inspection record. After following the [quickstart](guide.md#quickstart), run:
 
 ```sh
 uv run --locked --no-dev lotbound verify build/inspection/certificate.json --decision build/inspection/decision.json \

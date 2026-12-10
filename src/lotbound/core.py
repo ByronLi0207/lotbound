@@ -1,5 +1,6 @@
 """Exact inference after a fixed stratified sample finds zero exceptions."""
 
+from collections import Counter
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import islice
@@ -64,7 +65,10 @@ _COMPARISON_ERROR = "Comparison requires the same strata, populations and confid
 def validate_tolerance(tolerance: int, population: int) -> None:
     """Require an integer exception limit within the lot."""
     if type(tolerance) is not int or not 0 <= tolerance <= population:
-        raise ValueError("Tolerance must be an integer count between zero and the lot size.")
+        raise ValueError(
+            f"Tolerance must be an integer count between zero and the lot size ({population:,}). "
+            f"Received {tolerance!r}."
+        )
 
 
 def validate_comparison_plans(
@@ -87,10 +91,13 @@ def validate_comparison(primary: AuditResult, comparison: AuditResult) -> None:
 class _StrataValidationError(ValueError):
     """A validation error with indexes for sources that track input locations."""
 
-    def __init__(self, message: str, index: Optional[int], previous_index: Optional[int]) -> None:
+    def __init__(
+        self, message: str, index: Optional[int], previous_index: Optional[int], field: str
+    ) -> None:
         super().__init__(message)
         self.index = index
         self.previous_index = previous_index
+        self.field = field
 
 
 def _validated_strata(
@@ -99,10 +106,11 @@ def _validated_strata(
     """Validate complete designs, optionally retaining the indexes of invalid rows."""
 
     def invalid(
-        message: str, index: Optional[int] = None, previous_index: Optional[int] = None
+        message: str, index: Optional[int] = None, previous_index: Optional[int] = None,
+        *, field: str = "stratum",
     ) -> ValueError:
         if locate_errors:
-            return _StrataValidationError(message, index, previous_index)
+            return _StrataValidationError(message, index, previous_index, field)
         return ValueError(message)
 
     count_message = f"provide between 1 and {MAX_STRATA} strata"
@@ -126,12 +134,14 @@ def _validated_strata(
             raise invalid(f"duplicate stratum name {name!r}", index, names[name])
         names[name] = index
         if type(stratum.population) is not int or stratum.population < 1:
-            raise invalid(f"population for {name!r} must be a positive integer", index)
+            raise invalid(f"population for {name!r} must be a positive integer", index, field="population")
         if type(stratum.sample) is not int or not 0 <= stratum.sample <= stratum.population:
-            raise invalid(f"sample for {name!r} must be an integer between zero and its population", index)
+            raise invalid(
+                f"sample for {name!r} must be an integer between zero and its population", index, field="sample"
+            )
         population += stratum.population
         if population > MAX_POPULATION:
-            raise invalid(f"total population may not exceed {MAX_POPULATION:,}", index)
+            raise invalid(f"total population may not exceed {MAX_POPULATION:,}", index, field="population")
         validated.append(stratum)
 
     if not validated:
@@ -152,13 +162,13 @@ def _validated_alpha(alpha: Union[Fraction, str]) -> Fraction:
     return alpha
 
 
-def _count_at_most(stratum: Stratum, scale: int, bucket: int) -> int:
+def _count_at_most(population: int, sample: int, scale: int, bucket: int) -> int:
     # floor(scale * sample / d) <= bucket exactly when
     # d > scale * sample / (bucket + 1). Include only positive survival steps.
     if bucket < 0:
         return 0
-    smallest = max(stratum.sample + 1, scale * stratum.sample // (bucket + 1) + 1)
-    return max(0, stratum.population - smallest + 1)
+    smallest = max(sample + 1, scale * sample // (bucket + 1) + 1)
+    return max(0, population - smallest + 1)
 
 
 def _allocation(strata: tuple[Stratum, ...], defects: int) -> tuple[int, ...]:
@@ -180,18 +190,25 @@ def _allocation(strata: tuple[Stratum, ...], defects: int) -> tuple[int, ...]:
     # Two distinct ratios with denominators <= M differ by at least 1/M**2,
     # so the buckets preserve their ordering and ties exactly.
     scale = max(stratum.population for stratum in strata) ** 2 + 1
+    # Identical designs have the same bucket counts. Keep the strata separate
+    # when assigning the final tied counts in input order.
+    counts = Counter((s.population, s.sample) for s in strata)
     lo, hi = 0, scale - 1
     while lo < hi:
         middle = (lo + hi) // 2
-        if sum(_count_at_most(s, scale, middle) for s in strata) >= defects:
+        count = sum(
+            repeats * _count_at_most(population, sample, scale, middle)
+            for (population, sample), repeats in counts.items()
+        )
+        if count >= defects:
             hi = middle
         else:
             lo = middle + 1
 
-    allocation = [_count_at_most(s, scale, lo - 1) for s in strata]
+    allocation = [_count_at_most(s.population, s.sample, scale, lo - 1) for s in strata]
     remaining = defects - sum(allocation)
     for index, stratum in enumerate(strata):
-        tied = _count_at_most(stratum, scale, lo) - allocation[index]
+        tied = _count_at_most(stratum.population, stratum.sample, scale, lo) - allocation[index]
         added = min(tied, remaining)
         allocation[index] += added
         remaining -= added

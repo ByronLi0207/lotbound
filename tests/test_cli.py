@@ -51,14 +51,18 @@ def test_audit_binds_certificate_to_the_csv_when_requested(tmp_path, capsys):
     with pytest.raises(SystemExit) as exc:
         main(["verify", str(certificate), "--plan", str(plan)])
     assert exc.value.code == 2
-    assert "plan" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert certificate.name in error and plan.name in error
+    assert "'Front'" in error and "column 'sample'" in error
+    assert "4 in the first input, 3 in the second" in error
+    assert "data rows 1 and 1" in error
 
 
 @pytest.mark.parametrize(
     ("rows", "header", "message"),
     [
         ("One,5,2,1\n", HEADER, "zero exceptions"),
-        ("One,5,2\n", HEADER, "four fields"),
+        ("One,5,2\n", HEADER, "column 4 ('exceptions'): missing field"),
         ("One,5,2.0,0\n", HEADER, "integer"),
         ('"One,5,2,0\n', HEADER, "CSV"),
         ("One,5,2,0\n", "name,population,sample,exceptions\n", "header"),
@@ -159,13 +163,18 @@ def test_compare_shows_budgets_and_matches_reordered_strata(tmp_path, capsys):
 
 def test_compare_rejects_different_populations_before_writing(tmp_path, capsys):
     plan = plan_file(tmp_path, "Front,5,4,0\nBack,5,1,0\n")
-    other = plan_file(tmp_path, "Front,6,4,0\nBack,4,3,0\n", filename="other.csv")
+    other = plan_file(tmp_path, "Back,5,3,0\nFront,6,4,0\n", filename="other.csv")
     report = tmp_path / "comparison.html"
     for output in ([], ["--report", str(report)]):
         with pytest.raises(SystemExit) as exc:
             main(["compare", str(plan), str(other)] + output)
         assert exc.value.code == 2
-        assert "same strata, populations" in capsys.readouterr().err
+        error = capsys.readouterr().err
+        assert "same strata, populations" in error
+        assert plan.name in error and other.name in error
+        assert "'Front'" in error and "column 'population'" in error
+        assert "5 in the first input, 6 in the second" in error
+        assert "data rows 1 and 2" in error
     assert not report.exists()
 
 
@@ -413,7 +422,11 @@ def test_compare_applies_one_tolerance_to_both_plans(tmp_path, capsys):
 
 @pytest.mark.parametrize(
     ("limit", "message"),
-    [("-1", "nonnegative integer"), ("2.5", "nonnegative integer"), ("11", "between zero and the lot size")],
+    [
+        ("-1", "nonnegative integer"),
+        ("2.5", "nonnegative integer"),
+        ("11", "between zero and the lot size (10). received 11."),
+    ],
 )
 def test_audit_rejects_invalid_tolerance_before_solving(tmp_path, capsys, monkeypatch, limit, message):
     plan = plan_file(tmp_path, "Front,5,4,0\nBack,5,1,0\n")
@@ -552,7 +565,11 @@ def test_assess_checks_both_populations_before_solving(tmp_path, capsys, monkeyp
     with pytest.raises(SystemExit) as exc:
         main(["assess", str(primary), str(comparison), "--tolerance-count", "3"])
     assert exc.value.code == 2
-    assert "same strata, populations" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert "same strata, populations" in error
+    assert primary.name in error and comparison.name in error
+    assert "'One'" in error and "column 'population'" in error
+    assert "5 in the first input, 6 in the second" in error
 
 
 def test_assess_rejects_an_observation_csv(tmp_path, capsys):

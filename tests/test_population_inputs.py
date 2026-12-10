@@ -20,7 +20,7 @@ def test_population_export_handles_bom_crlf_grouping_and_reordered_headers(tmp_p
     "content, location, detail",
     [
         ("\nstratum,warehouse\nA,East\n", "line 2, column 'population'", "missing"),
-        ("stratum,population\nA,\n", "line 2, column 2 ('population')", "positive integer"),
+        ("stratum,population\nA,\n", "line 2, column 2 ('population')", "missing field"),
         ("stratum,population\n\nA\n", "line 3, column 2 ('population')", "missing"),
         ("stratum,population\nA,1,250\n", "line 2, column 3", "quote"),
         ('population,stratum\n"12,50",A\n', "line 2, column 1 ('population')", "positive integer"),
@@ -28,6 +28,7 @@ def test_population_export_handles_bom_crlf_grouping_and_reordered_headers(tmp_p
         ("stratum,population, Population \n", "line 1, column 3", "duplicate"),
         ("stratum,population\n", "line 2, column 'stratum'", "at least one"),
         ("stratum,population\nA,500\nA,500\n", "line 3", "first appeared on line 2"),
+        ("population,stratum\n500,\n", "line 2, column 2 ('stratum')", "missing field"),
         ('stratum,population\nA,"1,000,001"\n', "line 2", "total population"),
     ],
 )

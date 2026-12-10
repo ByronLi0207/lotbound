@@ -1,20 +1,22 @@
 # lotbound
 
-After an inspection that found nothing wrong, how many exceptions could still be in the lot? lotbound gives the exact upper confidence bound for a stratified random sample with zero findings.
-
-A single-sample formula such as the rule of three treats the lot as one pool. When the sample is split over strata and some strata are barely sampled, exceptions could be concentrated there. lotbound takes the worst case over every way the exceptions could be spread across the strata.
+lotbound gives the exact upper confidence bound for a stratified random inspection with zero findings. It allows exceptions to be concentrated in strata where few units were inspected.
 
 ## Install
 
+With Git and Python 3.9 or newer, run:
+
 ```sh
+python3 -m venv .venv
+. .venv/bin/activate
 pip install git+https://github.com/ByronLi0207/lotbound
 ```
 
-Python 3.9 or newer. The package has no dependencies.
+The package has no runtime dependencies. Python 3.11 or newer speeds up large exact-risk calculations.
 
 ## Use
 
-Write the inspection as a CSV, one row per stratum:
+Save the inspection as `plan.csv`, one row per stratum:
 
 ```csv
 stratum,population,sample,exceptions
@@ -37,20 +39,26 @@ Across repeated samples under the design, coverage is at least 95% when any find
 Tolerance decision: insufficient evidence (upper bound 776 > 200).
 ```
 
-Only 2 of the 1,000 returns were inspected, so up to 776 exceptions could be sitting there without having been seen. The same 200 inspections spread in proportion to the strata give an upper bound of 147.
+The worst-case placement puts all 776 exceptions in Returns, where only 2 of 1,000 units were inspected. A proportional allocation of the same 200 inspections gives an upper bound of 147.
 
 | Option | Meaning | Default |
 | --- | --- | --- |
-| `--alpha` | risk of missing the stated number of exceptions | 0.05 |
+| `--alpha` | miss-probability threshold for excluding a total | 0.05 |
 | `--tolerance-count` | largest acceptable number of exceptions in the lot | none |
 | `--report FILE` | write an HTML report | |
 | `--json` | print the result as JSON | |
 
-`lotbound compare plan-a.csv plan-b.csv --report report.html` puts two plans for the same lot side by side:
+`lotbound demo` runs the bundled comparison and writes `build/report.html`, `build/uneven.json`, and `build/balanced.json`.
 
 ![Report comparing an uneven and a proportional allocation of 200 inspections over four strata. The upper bounds are 776 and 147.](assets/warehouse-report.png)
 
-`lotbound demo` reproduces this report from the two bundled plans.
+To compare CSV files directly, clone the repository for the remaining examples and run the installed command from its root:
+
+```sh
+git clone https://github.com/ByronLi0207/lotbound.git
+cd lotbound
+lotbound compare src/lotbound/data/warehouse-uneven.csv src/lotbound/data/warehouse-balanced.csv --report report.html
+```
 
 ### Before the inspection
 
@@ -73,9 +81,7 @@ If the inspection finds zero exceptions: supports tolerance.
 
 ### Find the minimum sample
 
-`plan` finds the smallest sample that would support the tolerance if the
-inspection finds zero exceptions. The input has `stratum,population` columns.
-Headers are case-insensitive and comma-grouped counts must be quoted.
+`plan` finds the smallest sample that would support the tolerance if the inspection finds zero exceptions. The input has `stratum,population` columns.
 
 ```sh
 lotbound plan examples/warehouse-populations.csv --tolerance-count 160 --design-out design.csv
@@ -93,13 +99,14 @@ Sample by stratum:
 If the inspection finds zero exceptions: supports tolerance.
 ```
 
-`--alpha` defaults to `0.05`. The optional `--design-out` CSV can be used with `assess` or `audit --design`.
+The optional `--design-out` CSV can be used with `assess` or `audit --design`.
 
 ## Assumptions
 
 - Each stratum is sampled by simple random sampling without replacement, independently of the others, from a complete list of its units.
 - An inspected unit is classified correctly.
-- The bound is for zero findings. If anything is found, the tool reports the full lot as the bound and a different method is needed.
+- `audit` and `compare` require zero in the `exceptions` column. Use a different method for inspections with findings.
+- Use a UTF-8 CSV up to 128 KiB. Headers are case-insensitive. Quote comma-grouped counts, such as `"1,200"`. Keep unsampled strata with `sample` set to zero. The lot can have 1 to 128 strata and up to 1,000,000 units.
 
 ## More
 
@@ -109,12 +116,10 @@ If the inspection finds zero exceptions: supports tolerance.
 
 ## Tests
 
+In a fresh shell at the repository root, with [uv](https://docs.astral.sh/uv/) installed:
+
 ```sh
 bash scripts/ci.sh
 ```
 
-This needs [uv](https://docs.astral.sh/uv/). It runs the tests, the examples above and a build of the package.
-
-MIT license.
-
-Developed with AI coding assistants under the author's direction.
+This runs the test suite, checks the demo and inspection files, and tests the built distributions.

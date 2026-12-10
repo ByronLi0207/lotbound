@@ -211,11 +211,47 @@ def _print_assessment(result: AssessmentResult, *, exact_risk: bool) -> None:
     print(f"If the inspection finds zero exceptions: {outcome}.")
 
 
+def _plan_difference(
+    first: Sequence[Stratum], second: Sequence[Stratum], fields: Sequence[str]
+) -> str:
+    remaining = {item.name: (row, item) for row, item in enumerate(first, start=1)}
+    for row, item in enumerate(second, start=1):
+        match = remaining.pop(item.name, None)
+        if match is None:
+            return f"Column 'stratum': {item.name!r} is only in the second input (data row {row})."
+        other_row, other = match
+        for field in fields:
+            left, right = getattr(other, field), getattr(item, field)
+            if left != right:
+                return (f"Stratum {item.name!r}, column {field!r}: {left} in the first input, {right} in the second "
+                        f"(data rows {other_row} and {row}).")
+    if remaining:
+        row, item = next(iter(remaining.values()))
+        return f"Column 'stratum': {item.name!r} is only in the first input (data row {row})."
+    for row, (left_item, right_item) in enumerate(zip(first, second), start=1):
+        if left_item.name != right_item.name:
+            return (f"Stratum order differs at data row {row}: {left_item.name!r} in the first input, "
+                    f"{right_item.name!r} in the second.")
+    return "Check the stratum names and counts in both inputs."
+
+
+def _check_comparison_files(
+    first: Sequence[Stratum], second: Sequence[Stratum], first_path: Path, second_path: Path
+) -> None:
+    try:
+        validate_comparison_plans(first, second)
+    except ValueError as error:
+        detail = _plan_difference(first, second, ("population",))
+        raise ValueError(
+            f"{first_path} and {second_path}: {error} {detail} Use two files for the same lot."
+        ) from None
+
+
 def _assess_file(args: argparse.Namespace) -> None:
     primary = read_design_file(args.design)
     comparison = read_design_file(args.comparison) if args.comparison else None
     if comparison is not None:
-        validate_comparison_plans(primary, comparison)
+        _check_comparison_files(primary, comparison, args.design, args.comparison)
     first = assess(primary, args.tolerance_count, args.alpha)
     if comparison is None:
         if args.json_output:
@@ -299,9 +335,10 @@ def _audit_file(args: argparse.Namespace) -> None:
     if args.design is not None:
         design = read_design_file(args.design)
         if set(plan) != set(design):
+            detail = _plan_difference(plan, design, ("population", "sample"))
             raise ValueError(
                 f"Observed plan {args.plan} does not match preset design {args.design}. "
-                "Stratum names, populations and sample sizes must agree."
+                f"{detail} Check both files against the inspection records."
             )
         protected += (args.design,)
     if tolerance is not None:
@@ -337,7 +374,7 @@ def _compare_files(args: argparse.Namespace) -> None:
     )
     primary_plan = read_plan_file(args.primary)
     comparison_plan = read_plan_file(args.comparison)
-    validate_comparison_plans(primary_plan, comparison_plan)
+    _check_comparison_files(primary_plan, comparison_plan, args.primary, args.comparison)
     tolerance = args.tolerance_count
     if tolerance is not None:
         validate_tolerance(tolerance, sum(item.population for item in primary_plan))
@@ -379,8 +416,14 @@ def _verify_file(args: argparse.Namespace) -> None:
             raise ValueError(f"Certificate alpha differs from expected alpha in {args.alpha_file}.")
         raise ValueError(f"Certificate alpha {_risk_label(result.alpha)} "
                          f"differs from expected alpha {_risk_label(expected_alpha)}.")
-    if args.plan and result.strata != read_plan_file(args.plan):
-        raise ValueError("Certificate strata differ from the supplied plan.")
+    if args.plan:
+        plan = read_plan_file(args.plan)
+        if result.strata != plan:
+            detail = _plan_difference(result.strata, plan, ("population", "sample"))
+            raise ValueError(
+                f"Certificate strata differ between {args.certificate} and {args.plan}. "
+                f"{detail} Use the observation CSV that was used to make the certificate."
+            )
     if tolerance is not None:
         validate_tolerance(tolerance, sum(item.population for item in result.strata))
     if args.json_output:

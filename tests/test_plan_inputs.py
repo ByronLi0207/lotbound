@@ -71,14 +71,22 @@ def test_audit_design_matches_reordered_rows_and_keeps_observed_certificate_orde
     with pytest.raises(SystemExit) as error:
         cli.main(["verify", str(certificate), "--plan", str(reordered)])
     assert error.value.code == 2
-    assert "strata differ" in capsys.readouterr().err
+    message = capsys.readouterr().err
+    assert "strata differ" in message
+    assert "Stratum order differs at data row 1" in message
+    assert "'Front' in the first input, 'Back' in the second" in message
 
 
 @pytest.mark.parametrize(
-    "rows",
-    ["Front,6,2\nBack,4,1\n", "Front,5,1\nBack,5,2\n", "Front,5,2\nRenamed,5,1\n", "Front,5,2\n"],
+    ("rows", "detail"),
+    [
+        ("Front,6,2\nBack,4,1\n", "'Front', column 'population': 5 in the first input, 6 in the second"),
+        ("Front,5,1\nBack,5,2\n", "'Front', column 'sample': 2 in the first input, 1 in the second"),
+        ("Front,5,2\nRenamed,5,1\n", "Column 'stratum': 'Renamed' is only in the second input"),
+        ("Front,5,2\n", "Column 'stratum': 'Back' is only in the first input"),
+    ],
 )
-def test_audit_design_mismatch_precedes_calculation_or_publication(tmp_path, monkeypatch, capsys, rows):
+def test_audit_design_mismatch_precedes_calculation_or_publication(tmp_path, monkeypatch, capsys, rows, detail):
     plan = write_csv(tmp_path, "observed.csv", PLAN_HEADER, PLAN_ROWS)
     design = write_csv(tmp_path, "mismatching-preset.csv", DESIGN_HEADER, rows)
     destination = tmp_path / "bundle"
@@ -94,6 +102,7 @@ def test_audit_design_mismatch_precedes_calculation_or_publication(tmp_path, mon
     assert not captured.out
     assert str(plan) in captured.err and str(design) in captured.err
     assert "does not match" in captured.err
+    assert detail in captured.err
     assert not destination.exists()
 
 

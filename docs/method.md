@@ -32,7 +32,7 @@ For a tolerance `T` below the lot size, the plan passes the risk check when `P*(
 
 For an acceptable lot, the chance of zero findings is still `P0(k)` at its actual allocation. In the [small example design](../examples/design.csv) with tolerance 4, putting all four exceptions in Back leaves a single conforming unit for the one Back draw. Zero findings then occur with probability `1/5`. Putting all four exceptions in Front leaves only one conforming unit for four Front draws, so zero findings have probability zero. The same plan passes the risk check at 5% because `P*(5) = 1/25`.
 
-In the [unsampled variant](../examples/design-unsampled.csv), Back receives no draws. At tolerance 4 the first unacceptable count is 5, and putting all five exceptions in Back yields `P*(5) = 1`. Zero findings under that design give insufficient evidence for the tolerance. The revised plan draws one from Back. Now the maximum at five exceptions places four in Back and one in Front, giving `P*(5) = (1/5) * (1/5) = 1/25`. [Compare the two designs before sampling](../README.md#check-an-unsampled-stratum).
+In the [unsampled variant](../examples/design-unsampled.csv), Back receives no draws. At tolerance 4 the first unacceptable count is 5, and putting all five exceptions in Back yields `P*(5) = 1`. Zero findings under that design give insufficient evidence for the tolerance. The revised plan draws one from Back. Now the maximum at five exceptions places four in Back and one in Front, giving `P*(5) = (1/5) * (1/5) = 1/25`. [Compare the two designs before sampling](guide.md#check-an-unsampled-stratum).
 
 ## Reference checks
 

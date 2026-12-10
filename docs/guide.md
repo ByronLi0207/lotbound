@@ -86,7 +86,7 @@ uv sync --locked
 uv run --locked pytest -q
 ```
 
-LotBound and its synthetic demo have no runtime dependencies and run offline. [Install from a wheel and verify checksums](CONTRIBUTING.md#install-and-run-from-a-wheel) or see the [full CI checks](CONTRIBUTING.md#run-ci-checks).
+LotBound and its synthetic demo have no runtime dependencies and run offline. See the [installation instructions](../README.md#install) and the [CI script](../scripts/ci.sh).
 
 ## Use your own inspection
 
@@ -94,7 +94,9 @@ LotBound and its synthetic demo have no runtime dependencies and run offline. [I
 2. Use a complete sampling frame in which every unit in the lot belongs to exactly one stratum. Include unsampled strata. Establish uniform random selection without replacement independently within each stratum and verify that inspection classifies each sampled unit correctly. The CSV records stratum names and counts, so the sampling and classification checks occur separately.
 3. After zero findings, pass the preset `--design` CSV and `--tolerance-count T` to `audit`. The named strata, populations, and sample sizes must agree with the design. Row order may differ. If the inputs disagree, reconcile the records first. A sampling deviation requires evaluating what was actually done before applying the preset decision rule. If `upper <= T`, the result supports the tolerance at the stated nominal confidence level under that design. If `upper > T`, the zero findings are insufficient to establish the tolerance.
 
-Prepare a UTF-8 CSV up to 128 KiB with one row per stratum. Use the exact headers `stratum,population,sample` for `assess` and `stratum,population,sample,exceptions` for `audit` and `compare`. LotBound trims leading and trailing whitespace from stratum names before checking uniqueness. Enter zero in the `exceptions` column after a zero-finding inspection. Set `sample` to zero for an unsampled stratum and include it in the population.
+Prepare a UTF-8 CSV up to 128 KiB with one row per stratum. Use `stratum,population` for `plan`, `stratum,population,sample` for `assess`, and `stratum,population,sample,exceptions` for `audit` and `compare`. Each required field needs a value. Headers can be reordered and are matched without regard to case or surrounding whitespace. Extra named columns are ignored. Remove `exceptions` from design files for `assess`. Quote counts with comma thousands separators, such as `"1,200"`.
+
+LotBound trims leading and trailing whitespace from stratum names before checking uniqueness. Enter zero in the `exceptions` column after a zero-finding inspection. Set `sample` to zero for an unsampled stratum and include it in the population.
 
 `--tolerance-count` accepts any integer from zero through the lot size. Keep the preset tolerance in your inspection record. Use `--decision` to evaluate the certified bound against the tolerance in an exported record, or pass `--tolerance-count` directly. Use `--plan` and `--alpha` to require a match with the agreed plan and threshold. When the exact threshold is too long for a command-line argument, use `--alpha-file`. The verifier checks the certified placements by local exchange inequalities and recomputes their exact probabilities. [Certificate fields and verification](certificate.md).
 

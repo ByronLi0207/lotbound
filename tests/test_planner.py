@@ -5,6 +5,8 @@ from math import prod
 
 import pytest
 
+from lotbound import Stratum
+from lotbound import planner
 from lotbound.cli import main
 
 
@@ -64,6 +66,22 @@ def test_plan_handles_full_lot_tolerance(tmp_path, capsys):
     assert "Minimum sample: 0" in stdout
     assert "No unacceptable total exists" in stdout
     assert "Reserve: 0" in stdout
+
+
+def test_threshold_reuses_draw_gains_and_breaks_ties_in_input_order(monkeypatch):
+    strata = tuple(Stratum(name, 8, 0) for name in ("Receiving", "Reserve", "Returns"))
+    calls = []
+    gain_parts = planner._gain_parts
+
+    def record_gain(population, sample, threshold):
+        calls.append((population, sample))
+        return gain_parts(population, sample, threshold)
+
+    monkeypatch.setattr(planner, "_gain_parts", record_gain)
+    design = planner._minimum_at_threshold(strata, (0, 0, 0), (1, 1, 1), 2, Fraction(9, 10))
+
+    assert tuple(item.sample for item in design) == (1, 1, 0)
+    assert calls == [(8, 0)]
 
 
 def test_plan_exports_a_reusable_design_and_protects_input(tmp_path, capsys):

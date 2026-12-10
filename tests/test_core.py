@@ -8,6 +8,7 @@ from fractions import Fraction
 import pytest
 
 import lotbound
+from lotbound import core
 from lotbound.core import AuditResult, Stratum, Witness, audit, verify, worst_case
 
 
@@ -43,6 +44,23 @@ def test_assess_rejects_tolerances_outside_the_design(tolerance):
 def test_full_lot_tolerance_still_checks_alpha():
     with pytest.raises(ValueError, match="strictly between zero and one"):
         lotbound.assess([Stratum("Lot", 5, 1)], 5, "0")
+
+
+def test_rank_counts_share_work_for_identical_strata_without_changing_ties(monkeypatch):
+    design = tuple(Stratum(f"Zone {index}", 5, 1) for index in range(16))
+    calls = []
+    count_at_most = core._count_at_most
+
+    def record_count(*args):
+        calls.append(args)
+        return count_at_most(*args)
+
+    monkeypatch.setattr(core, "_count_at_most", record_count)
+    result = worst_case(design, 2)
+
+    assert result == Witness((1, 1) + (0,) * 14, Fraction(16, 25))
+    # One rank count per probe, one per zone for the final allocation, and two ties.
+    assert len(calls) <= len(design) + 10
 
 
 def brute_probability(strata, allocation):

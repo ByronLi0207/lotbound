@@ -37,23 +37,23 @@ def test_duplicate_names_report_both_physical_record_start_lines():
     [
         ("Zero,0,0,0\n", "positive integer"),
         ("Oversampled,3,4,0\n", "sample"),
-        ("   ,5,1,0\n", "stratum names"),
+        ("   ,5,1,0\n", "stratum name"),
         ('"Two\nlines",5,1,0\n', "stratum names"),
         ("x" * 65 + ",5,1,0\n", "stratum names"),
     ],
 )
 def test_out_of_range_counts_and_invalid_names_report_line_start(row, reason):
-    with pytest.raises(ValueError, match=f"CSV line 4: .*{reason}"):
+    with pytest.raises(ValueError, match=f"CSV line 4, column [123].*{reason}"):
         read_rows("Valid,6,1,0\n\n" + row)
 
 
 def test_earlier_invalid_row_is_reported_before_a_later_syntax_error():
-    with pytest.raises(ValueError, match="CSV line 2: .*positive integer"):
+    with pytest.raises(ValueError, match="CSV line 2, column 2.*positive integer"):
         read_rows('Zero,0,0,0\n"unterminated\n')
 
 
 def test_header_only_plan_requires_a_stratum():
-    with pytest.raises(ValueError, match="strata"):
+    with pytest.raises(ValueError, match="expected at least one data row"):
         read_rows("\n")
 
 
@@ -71,6 +71,79 @@ def test_design_can_read_a_bom_and_quoted_fields_from_a_text_stream():
     )
 
 
+@pytest.mark.parametrize("reader", [read_design_file, read_plan_file])
+def test_spreadsheet_export_keeps_only_the_named_inspection_columns(tmp_path, reader):
+    observed = reader is read_plan_file
+    header = " Shift , SaMple , Stratum ,POPULATION " + (", Exceptions " if observed else "")
+    suffix = ",0" if observed else ""
+    records = [
+        "",
+        "  ",
+        header,
+        'Day, "1,200",Receiving,"24,000"' + suffix,
+        "",
+        "   ",
+        'Night,450,"Reserve, bulk","16,000"' + suffix,
+    ]
+    path = tmp_path / "spreadsheet.csv"
+    path.write_bytes(("\r\n".join(records) + "\r\n").encode("utf-8-sig"))
+
+    assert reader(path) == (
+        Stratum("Receiving", 24_000, 1_200),
+        Stratum("Reserve, bulk", 16_000, 450),
+    )
+
+
+@pytest.mark.parametrize(
+    ("row", "column", "detail"),
+    [
+        ("Returns,12000,,0\n", "3 ('sample')", "missing field"),
+        ("Returns,12000,500\n", "4 ('exceptions')", "missing field"),
+        ("Returns,12000,500.0,0\n", "3 ('sample')", "nonnegative integer"),
+        ("Returns,12000,13000,0\n", "3 ('sample')", "between zero and its population"),
+        ("Returns,12000,500,1\n", "4 ('exceptions')", "zero exceptions"),
+        ("Returns,12,000,500,0\n", "5", 'double quotes'),
+    ],
+)
+def test_plan_errors_name_the_field_and_correction(row, column, detail):
+    with pytest.raises(ValueError) as error:
+        read_rows("Receiving,24000,1200,0\n\n" + row)
+
+    message = str(error.value)
+    assert "CSV line 4," in message
+    assert f"column {column}" in message
+    assert detail in message
+
+
+def test_invalid_count_after_multiline_metadata_keeps_the_physical_line_number():
+    text = 'stratum,population,notes,sample,exceptions\nA,5,"First\nshift",2,0\nB,7,Second,,0\n'
+    with pytest.raises(ValueError, match=r"CSV line 4, column 4 \('sample'\): missing field"):
+        read_plan(StringIO(text, newline=""))
+
+
+def test_unclosed_quote_identifies_the_start_of_the_record():
+    text = HEADER + 'First,12,4,0\n\n"Reserve,12,4,0\nLast,4,1,0\n'
+    with pytest.raises(ValueError, match=r"line 4 \(read through line 5\).*matching double quotes"):
+        read_plan(StringIO(text, newline=""))
+
+
+@pytest.mark.parametrize(
+    ("header", "column", "detail"),
+    [
+        ("stratum,population,sample, Population ", "4 ('population')", "duplicate"),
+        ("stratum,populatoin,sample", "'population'", "missing"),
+        ("exceptions,stratum,population,sample", "1 ('exceptions')", "remove"),
+    ],
+)
+def test_design_header_errors_name_the_column_to_fix(header, column, detail):
+    with pytest.raises(ValueError) as error:
+        read_design(StringIO("\n" + header + "\n", newline=""))
+
+    message = str(error.value)
+    assert f"line 2, column {column}" in message
+    assert detail in message
+
+
 def test_design_rejects_invalid_utf8_and_repeated_boms(tmp_path):
     path = tmp_path / "design.csv"
     path.write_bytes((DESIGN_HEADER + "First,5,2\n").encode("utf-8-sig") + b"\xff")
@@ -84,11 +157,11 @@ def test_design_rejects_invalid_utf8_and_repeated_boms(tmp_path):
 @pytest.mark.parametrize(
     ("rows", "message"),
     [
-        ("\n", "CSV design:.*strata"),
+        ("\n", "expected at least one data row"),
         ('\n"Unterminated,5,2\n', "Invalid CSV at line 3"),
-        ("\nExtra,5,2,0\n", "CSV line 3: expected three fields"),
-        ("\nOversampled,1,2\n", "CSV line 3:.*sample"),
-        ('\n" Front\n",5,2\n\nFront ,4,1\n', "CSV line 6:.*duplicate stratum name.*line 3"),
+        ("\nExtra,5,2,0\n", "CSV line 3, column 4: unexpected field"),
+        ("\nOversampled,1,2\n", "CSV line 3, column 3.*sample"),
+        ('\n" Front\n",5,2\n\nFront ,4,1\n', "CSV line 6, column 1.*duplicate stratum name.*line 3"),
     ],
 )
 def test_design_reports_blank_and_invalid_records_with_physical_lines(rows, message):
@@ -101,10 +174,10 @@ def test_design_reports_blank_and_invalid_records_with_physical_lines(rows, mess
 )
 def test_design_and_plan_have_the_same_population_and_stratum_limits(reader, header, suffix):
     rows = f"First,999999,0{suffix}\n\nSecond,2,0{suffix}\n"
-    with pytest.raises(ValueError, match="CSV line 4:.*total population"):
+    with pytest.raises(ValueError, match="CSV line 4, column 2.*total population"):
         reader(StringIO(header + rows, newline=""))
     rows = "\n".join(f"Row{index},1,0{suffix}\n" for index in range(MAX_STRATA + 1))
-    with pytest.raises(ValueError, match=f"CSV line {2 + 2 * MAX_STRATA}:.*{MAX_STRATA}"):
+    with pytest.raises(ValueError, match=f"CSV line {2 + 2 * MAX_STRATA}, column 1.*{MAX_STRATA}"):
         reader(StringIO(header + rows, newline=""))
 
 
@@ -124,11 +197,11 @@ def test_design_and_plan_have_the_same_file_byte_limit(tmp_path, reader, header,
 
 
 def test_design_and_observed_plan_formats_are_not_interchangeable():
-    with pytest.raises(ValueError, match="CSV header must be stratum,population,sample\\."):
+    with pytest.raises(ValueError, match="column 4.*exceptions.*remove this column for assess"):
         read_design(StringIO(HEADER + "First,5,2,0\n", newline=""))
-    with pytest.raises(ValueError, match="CSV header must be stratum,population,sample,exceptions\\."):
+    with pytest.raises(ValueError, match="column 'exceptions': missing required header"):
         read_plan(StringIO(DESIGN_HEADER + "First,5,2\n", newline=""))
-    with pytest.raises(ValueError, match="CSV line 2:.*zero exceptions"):
+    with pytest.raises(ValueError, match="CSV line 2, column 4.*zero exceptions"):
         read_rows("First,5,2,1\n")
 
 
