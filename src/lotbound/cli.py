@@ -12,7 +12,7 @@ from io import StringIO
 from itertools import combinations
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Optional, Sequence
+from typing import Iterable, Optional, Sequence
 
 from .core import (
     DEFAULT_ALPHA, AssessmentResult, AuditResult, Stratum, assess, audit,
@@ -24,6 +24,7 @@ from .exchange import (
     read_observations_file, read_plan_file, read_population_file,
 )
 from .handoff import publish_audit_directory
+from .inspection import OBSERVATION_COLUMNS, UNIT_COLUMNS, draw_checklist, tally_results
 from .planner import plan_sample
 from .report import render_report, validate_plan_label
 
@@ -307,6 +308,48 @@ def _plan_sample_file(args: argparse.Namespace) -> None:
         print(f"Maximum miss probability at {witness.total:,} exceptions: {risk} ({relation}).")
 
 
+def _workflow_csv(header: Sequence[str], rows: Iterable[Sequence[object]]) -> str:
+    output = StringIO(newline="")
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerow(header)
+    writer.writerows(rows)
+    return output.getvalue()
+
+
+def _draw_file(args: argparse.Namespace) -> None:
+    lot, population, counts, units = draw_checklist(args.frame, args.design, args.seed)
+    _write_outputs(
+        [(args.output, _workflow_csv(UNIT_COLUMNS, units))], protected=(args.frame, args.design)
+    )
+    sample = sum(count for _, count in counts)
+    print(f"Checklist ready for lot {lot}: {sample:,} of {population:,} units.")
+    print(f"Share {args.output} with the inspection team.")
+    if args.details:
+        print(f"Seed: {args.seed}. Generator: Python Mersenne Twister with a partial Fisher-Yates shuffle.")
+        print("Sample by stratum:")
+        for name, count in counts:
+            print(f"  {name}: {count:,}")
+
+
+def _tally_file(args: argparse.Namespace) -> None:
+    lot, rows = tally_results(args.checklist, args.results, args.design)
+    _write_outputs(
+        [(args.output, _workflow_csv(OBSERVATION_COLUMNS, rows))],
+        protected=(args.checklist, args.results, args.design),
+    )
+    inspected = sum(sample for _, _, sample, _ in rows)
+    findings = sum(exceptions for _, _, _, exceptions in rows)
+    lot_label = f" for lot {lot}" if lot is not None else ""
+    if findings:
+        print("Exceptions found. Follow your inspection procedure.")
+    print(f"Inspection reconciled{lot_label}: {inspected:,} units checked, {findings:,} exceptions.")
+    print(f"Inspection counts written to {args.output}.")
+    if args.details:
+        print("Results by stratum:")
+        for name, population, sample, exceptions in rows:
+            print(f"  {name}: {sample:,} of {population:,} checked, {exceptions:,} exceptions")
+
+
 def _summary(
     result: AuditResult, tolerance: Optional[int], *, details: bool, next_step: Optional[str] = None
 ) -> None:
@@ -520,6 +563,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                          help="maximum acceptable number of exceptions in the lot")
     planner.add_argument("--design-out", type=Path, help="write a design CSV for assess or audit --design")
     planner.set_defaults(handler=_plan_sample_file)
+    draw = commands.add_parser("draw", help="Draw a stratified checklist from a complete lot CSV.")
+    draw.add_argument("frame", type=Path, help="full lot CSV with lot_id, stratum and unit_id")
+    draw.add_argument("design", type=Path, help="design CSV from plan --design-out")
+    draw.add_argument("--seed", type=int, required=True, help="integer seed for a repeatable draw")
+    draw.add_argument("--output", type=Path, required=True, help="write the sampled units to this CSV")
+    draw.add_argument("--details", action="store_true", help="show the seed, generator and per-stratum counts")
+    draw.set_defaults(handler=_draw_file)
+    tally = commands.add_parser("tally", help="Match inspection results to a checklist and summarize them.")
+    tally.add_argument("checklist", type=Path, help="checklist CSV from draw")
+    tally.add_argument("results", type=Path, help="results CSV with unit_id and result")
+    tally.add_argument("--design", type=Path, required=True, help="same design CSV used with draw")
+    tally.add_argument("--output", type=Path, required=True, help="write the observations CSV for audit")
+    tally.add_argument("--details", action="store_true", help="show per-stratum counts")
+    tally.set_defaults(handler=_tally_file)
     run = commands.add_parser("audit", help="Review inspection observations and compute a bound after zero findings.")
     run.add_argument("plan", type=Path)
     run.add_argument("--design", type=Path, help="check the observed plan against this preset design CSV")

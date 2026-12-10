@@ -93,6 +93,31 @@ Open build/warehouse/uneven.html.
 
 ![Warehouse report comparing two allocations of 200 inspections. The upper bounds are 776 and 147.](assets/warehouse-report.png)
 
+## Draw and tally a checklist
+
+Run from the root of a cloned repository. These synthetic receiving records use a design in the format written by `plan --design-out`.
+
+```sh
+lotbound draw examples/unit-frame.csv examples/design.csv --seed 2026 --output build/checklist.csv
+lotbound tally build/checklist.csv examples/unit-results.csv --design examples/design.csv --output build/observations.csv
+lotbound audit build/observations.csv --design examples/design.csv --tolerance-count 4
+```
+
+```text
+Checklist ready for lot RCV-241017-06: 5 of 10 units.
+Share build/checklist.csv with the inspection team.
+Inspection reconciled for lot RCV-241017-06: 5 units checked, 0 exceptions.
+Inspection counts written to build/observations.csv.
+Zero findings support the exception limit.
+Upper bound: 4 (40%) at 95% nominal confidence | Limit: 4
+Inspected: 5 of 10 units
+One worst-case placement puts 4 exceptions in Back, where 1 of 5 units were inspected.
+Review the inspection counts in build/observations.csv.
+```
+
+The frame and checklist use `lot_id,stratum,unit_id` for one lot with unique unit IDs. Return one `unit_id,result` row per selected unit with `ok` or `exception`.
+Keep the frame, design and seed to repeat the draw. It sorts strata and IDs, then uses Python's Mersenne Twister and a partial Fisher-Yates shuffle without replacement. Use `--details` for per-stratum counts.
+
 ## Options and limits
 
 - Set `--tolerance-count` and `--alpha` before inspecting. The default alpha is 0.05.
@@ -100,7 +125,7 @@ Open build/warehouse/uneven.html.
 - Use `--json` for summary fields from `assess`, `audit`, `compare`, and `verify`.
 - A completed zero-finding audit exits 0 even if the evidence is insufficient. An audit with valid positive findings exits 1 and directs you to your inspection procedure without writing result files. Invalid input exits 2.
 - Sample randomly without replacement within each group and independently across groups. Classify each sampled unit correctly.
-- Use a UTF-8 CSV up to 128 KiB. Keep unsampled groups with `sample` set to zero. Include 1 to 128 groups and up to 1,000,000 units in the lot.
+- Use a UTF-8 CSV. Population, design and observation CSVs can be up to 128 KiB. Keep unsampled groups with `sample` set to zero. Include 1 to 128 groups and up to 1,000,000 units in the lot.
 
 See the [guide](docs/guide.md) for report exports and the bundled comparison, the [Python API](docs/python-api.md) for library use, and the [method notes](docs/method.md) for the derivation and independent R checks.
 

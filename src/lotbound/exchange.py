@@ -3,6 +3,7 @@
 import csv
 import json
 import re
+from dataclasses import dataclass
 from fractions import Fraction
 from io import StringIO
 from itertools import chain
@@ -27,6 +28,131 @@ _PLAN_HEADER = [*_DESIGN_HEADER, "exceptions"]
 _CSV_COUNT = re.compile(r"[0-9]{1,7}|[0-9]{1,3}(?:,[0-9]{3}){1,2}")
 _CSV_BYTES = 128 * 1024
 _CERTIFICATE_BYTES = 2 * 1024 * 1024
+_INVALID_UTF8 = re.compile(r"[\udc80-\udcff]")
+# Used only after a CSV syntax error, since csv.reader does not expose the field index.
+_CSV_FIELD = re.compile(r' *(?:"(?:""|[^"])*"|[^ ",\r\n][^,\r\n]*|)(,|(?=\r|\n|\Z))')
+
+
+@dataclass(frozen=True)
+class CsvLocation:
+    path: Path
+    line: int
+    column: int
+    name: str
+
+    def __str__(self) -> str:
+        return f"{self.path}: CSV line {self.line}, column {self.column} ({self.name!r})"
+
+
+@dataclass(frozen=True)
+class CsvRow:
+    path: Path
+    line: int
+    columns: dict[str, int]
+    values: dict[str, str]
+
+    def __getitem__(self, name: str) -> str:
+        return self.values[name]
+
+    def location(self, name: str) -> CsvLocation:
+        return CsvLocation(self.path, self.line, self.columns[name] + 1, name)
+
+
+@dataclass
+class _DesignLocations:
+    path: Path
+    headers: dict[str, CsvLocation]
+    fields: dict[tuple[str, str], CsvLocation]
+
+
+def _track_record_lines(source: Iterator[str], record: list[str]) -> Iterator[str]:
+    for line in source:
+        record.append(line)
+        yield line
+
+
+def _invalid_workflow_csv(line: int, record: list[str], error: csv.Error) -> ValueError:
+    raw = "".join(record)
+    column = 1
+    offset = 0
+    while True:
+        field = _CSV_FIELD.match(raw, offset)
+        if field is None or not field.group(1) or field.end() - offset > csv.field_size_limit():
+            break
+        column += 1
+        offset = field.end()
+    return ValueError(
+        f"CSV line {line}, column {column}: Invalid CSV ({error}). "
+        "Check the fields and use matching double quotes around values with commas."
+    )
+
+
+def _invalid_csv_encoding(row: list[str], line: int, header: Optional[list[str]] = None) -> Optional[str]:
+    for index, value in enumerate(row):
+        if _INVALID_UTF8.search(value):
+            name = f" ({header[index].strip().casefold()!r})" if header and index < len(header) else ""
+            return f"CSV line {line}, column {index + 1}{name}: invalid UTF-8. Save the file as UTF-8 CSV."
+    return None
+
+
+def read_unit_rows(path: Path, required: tuple[str, ...]) -> Iterator[CsvRow]:
+    """Stream the required fields of a unit-level CSV, retaining their source locations."""
+    with path.open("r", encoding="utf-8-sig", errors="surrogateescape", newline="") as stream:
+        record: list[str] = []
+        reader = csv.reader(_track_record_lines(iter(stream), record), skipinitialspace=True, strict=True)
+        header = None
+        columns = {}
+        try:
+            while True:
+                line = reader.line_num + 1
+                record.clear()
+                row = next(reader, None)
+                if row is None:
+                    break
+                if len(record) == 1 and not record[0].strip():
+                    continue
+                encoding_error = _invalid_csv_encoding(row, line, header)
+                if encoding_error is not None:
+                    raise ValueError(f"{path}: {encoding_error}")
+                if header is None:
+                    header = [value.strip().casefold() for value in row]
+                    for index, name in enumerate(header):
+                        if name in columns:
+                            raise ValueError(
+                                f"{CsvLocation(path, line, index + 1, name)}: "
+                                "duplicate header. Give each column a unique name."
+                            )
+                        columns[name] = index
+                    for name in required:
+                        if name not in columns:
+                            raise ValueError(
+                                f"{path}: CSV header at line {line}, column {name!r}: "
+                                f"missing required header. Add a {name!r} column."
+                            )
+                    continue
+                if len(row) > len(header):
+                    raise ValueError(
+                        f"{path}: CSV line {line}, column {len(header) + 1}: unexpected field. "
+                        "Quote values with commas, remove extra fields, or add matching headers."
+                    )
+                values = {}
+                for name in required:
+                    index = columns[name]
+                    if index >= len(row) or not row[index].strip():
+                        raise ValueError(
+                            f"{CsvLocation(path, line, index + 1, name)}: "
+                            f"missing field. Enter a value in the {name!r} column."
+                        )
+                    values[name] = row[index].strip()
+                yield CsvRow(path, line, columns, values)
+        except csv.Error as error:
+            raise ValueError(f"{path}: {_invalid_workflow_csv(line, record, error)}") from None
+        if header is None:
+            names = ", ".join(required)
+            raise ValueError(
+                f"{path}: CSV header at line 1, column 1: missing header. "
+                f"Add the required columns: {names}."
+            )
 
 
 def _read_bytes(path: Path, limit: int) -> bytes:
@@ -42,25 +168,39 @@ def _read_text(path: Path, limit: int, *, encoding: str = "utf-8-sig") -> str:
 
 
 def _read_strata_csv(
-    stream: TextIO, required: list[str], observations: Optional[list[int]] = None
+    stream: TextIO, required: list[str], observations: Optional[list[int]] = None,
+    *, locations: Optional[_DesignLocations] = None,
 ) -> tuple[Stratum, ...]:
     source = iter(stream)
     first_line = next(source, "").removeprefix("\ufeff")
-    reader = csv.reader(chain((first_line,), source), skipinitialspace=True, strict=True)
+    record: list[str] = []
+    csv_source: Iterator[str] = chain((first_line,), source)
+    if locations is not None:
+        csv_source = _track_record_lines(csv_source, record)
+    reader = csv.reader(csv_source, skipinitialspace=True, strict=True)
     lines = []
     record_line = 1
 
     def records() -> Iterator[tuple[int, list[str]]]:
         nonlocal record_line
         for row in reader:
-            if row and (len(row) > 1 or row[0].strip()):
+            if locations is not None:
+                has_data = len(record) > 1 or bool(record[0].strip())
+            else:
+                has_data = bool(row) and (len(row) > 1 or bool(row[0].strip()))
+            if has_data:
                 yield record_line, row
             record_line = reader.line_num + 1
+            record.clear()
 
     source = records()
     try:
         header_line, header = next(source, (1, []))
         first_data_line = reader.line_num + 1
+        if locations is not None:
+            encoding_error = _invalid_csv_encoding(header, header_line)
+            if encoding_error is not None:
+                raise ValueError(encoding_error)
         columns = {}
         for index, cell in enumerate(header):
             name = cell.strip().casefold()
@@ -76,7 +216,9 @@ def _read_strata_csv(
                     f"CSV header at line {header_line}, column {name!r}: "
                     f"missing required header. Add a {name!r} column."
                 )
-        if required == _DESIGN_HEADER and "exceptions" in columns:
+            if locations is not None:
+                locations.headers[name] = CsvLocation(locations.path, header_line, columns[name] + 1, name)
+        if required == _DESIGN_HEADER and "exceptions" in columns and locations is None:
             raise ValueError(
                 f"CSV header at line {header_line}, column {columns['exceptions'] + 1} ('exceptions'): "
                 "remove this column for assess or use audit for observations."
@@ -84,6 +226,10 @@ def _read_strata_csv(
 
         def rows() -> Iterator[Stratum]:
             for line, row in source:
+                if locations is not None:
+                    encoding_error = _invalid_csv_encoding(row, line, header)
+                    if encoding_error is not None:
+                        raise ValueError(encoding_error)
                 if len(row) > len(header):
                     raise ValueError(
                         f"CSV line {line}, column {len(header) + 1}: unexpected field. "
@@ -100,7 +246,7 @@ def _read_strata_csv(
                             f"missing field. Enter {instruction}."
                         )
                     values[name] = row[index].strip()
-                if len(row) < len(header) and required != _POPULATION_HEADER:
+                if len(row) < len(header) and required != _POPULATION_HEADER and locations is None:
                     index = len(row)
                     name = header[index].strip()
                     raise ValueError(
@@ -128,21 +274,30 @@ def _read_strata_csv(
                         raise ValueError(f"{location}: expected zero exceptions. Use audit for observations.")
                     observations.append(findings)
                 lines.append(line)
+                if locations is not None:
+                    for name in required:
+                        locations.fields[(values["stratum"], name)] = CsvLocation(
+                            locations.path, line, columns[name] + 1, name
+                        )
                 yield Stratum(values["stratum"], counts["population"], counts.get("sample", 0))
 
         return _validated_strata(rows(), locate_errors=True)
     except _StrataValidationError as error:
         if error.index is None:
+            fix = " Add the strata from the preset design." if locations is not None else ""
             raise ValueError(
-                f"CSV line {first_data_line}, column 'stratum': expected at least one data row."
+                f"CSV line {first_data_line}, column 'stratum': expected at least one data row.{fix}"
             ) from None
         line = lines[error.index]
         column = columns[error.field] + 1
         detail = str(error)
         if error.previous_index is not None:
             detail += f" (first appeared on line {lines[error.previous_index]})"
-        raise ValueError(f"CSV line {line}, column {column} ({error.field!r}): {detail}.") from None
+        fix = " Correct the indicated field in the design CSV." if locations is not None else ""
+        raise ValueError(f"CSV line {line}, column {column} ({error.field!r}): {detail}.{fix}") from None
     except csv.Error as error:
+        if locations is not None:
+            raise _invalid_workflow_csv(record_line, record, error) from None
         location = f"line {record_line}"
         if reader.line_num > record_line:
             location += f" (read through line {reader.line_num})"
@@ -157,11 +312,14 @@ def read_plan(stream: TextIO) -> tuple[Stratum, ...]:
 
 
 def _read_strata_file(
-    path: Path, required: list[str], observations: Optional[list[int]] = None
+    path: Path, required: list[str], observations: Optional[list[int]] = None,
+    *, locations: Optional[_DesignLocations] = None,
 ) -> tuple[Stratum, ...]:
     try:
-        stream = StringIO(_read_text(path, _CSV_BYTES, encoding="utf-8"), newline="")
-        return _read_strata_csv(stream, required, observations)
+        raw = _read_bytes(path, _CSV_BYTES)
+        encoding_errors = "strict" if locations is None else "surrogateescape"
+        stream = StringIO(raw.decode("utf-8", errors=encoding_errors), newline="")
+        return _read_strata_csv(stream, required, observations, locations=locations)
     except UnicodeDecodeError as error:
         raise UnicodeDecodeError(
             error.encoding, error.object, error.start, error.end,
@@ -189,6 +347,15 @@ def read_design(stream: TextIO) -> tuple[Stratum, ...]:
 
 def read_design_file(path: Path) -> tuple[Stratum, ...]:
     return _read_strata_file(path, _DESIGN_HEADER)
+
+
+def read_workflow_design(
+    path: Path,
+) -> tuple[tuple[Stratum, ...], dict[tuple[str, str], CsvLocation], CsvLocation]:
+    """Read a preset design and the field locations used for reconciliation errors."""
+    locations = _DesignLocations(path, {}, {})
+    strata = _read_strata_file(path, _DESIGN_HEADER, locations=locations)
+    return strata, locations.fields, locations.headers["stratum"]
 
 
 def read_population_file(path: Path) -> tuple[Stratum, ...]:

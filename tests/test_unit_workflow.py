@@ -1,0 +1,294 @@
+import csv
+import json
+from collections import Counter
+from fractions import Fraction
+from itertools import combinations, product
+
+import pytest
+
+from lotbound.cli import main
+
+
+def write_csv(folder, name, content):
+    path = folder / name
+    path.write_bytes(content.encode("utf-8"))
+    return path
+
+
+def csv_records(path):
+    with path.open(encoding="utf-8", newline="") as source:
+        reader = csv.DictReader(source)
+        return reader.fieldnames, list(reader)
+
+
+def draw(frame, design, output, seed=54, *options):
+    return main(["draw", str(frame), str(design), "--seed", str(seed), "--output", str(output), *options])
+
+
+def tally(checklist, results, design, output, *options):
+    return main(["tally", str(checklist), str(results), "--design", str(design), "--output", str(output), *options])
+
+
+def test_planned_sample_reconciles_and_audit_agrees_with_exhaustive_bound(tmp_path, capsys):
+    populations = write_csv(tmp_path, "population.csv", "stratum,population\nReceiving,4\nReturns,4\n")
+    units = {
+        "Receiving": tuple(f"R-{number:03}" for number in range(1, 5)),
+        "Returns": tuple(f"Q-{number:03}" for number in range(1, 5)),
+    }
+    frame = write_csv(
+        tmp_path, "frame.csv", "lot_id,stratum,unit_id\n"
+        + "".join(f"LOT-2609,{stratum},{unit}\n" for stratum, ids in units.items() for unit in ids),
+    )
+    design = tmp_path / "design.csv"
+    checklist = tmp_path / "checklist.csv"
+    observations = tmp_path / "observations.csv"
+    assert main(["plan", str(populations), "--tolerance-count", "3", "--design-out", str(design)]) == 0
+    capsys.readouterr()
+
+    assert draw(frame, design, checklist, 73) == 0
+    assert "4" in capsys.readouterr().out.splitlines()[0]
+    header, selected = csv_records(checklist)
+    assert header == ["lot_id", "stratum", "unit_id"]
+    assert {row["lot_id"] for row in selected} == {"LOT-2609"}
+    assert len({row["unit_id"] for row in selected}) == len(selected) == 4
+    assert all(row["unit_id"] in units[row["stratum"]] for row in selected)
+    assert Counter(row["stratum"] for row in selected) == {"Receiving": 2, "Returns": 2}
+    # Seed 73 gives 53-bit integers with remainders 2, 1, 0, 2 modulo
+    # 4, 3, 4, 3. By hand, the swaps select original positions 3, 1 and 1, 4.
+    assert [row["unit_id"] for row in selected] == ["R-003", "R-001", "Q-001", "Q-004"]
+
+    results = write_csv(
+        tmp_path, "results.csv", "unit_id,result\n"
+        + "".join(f"{row['unit_id']},ok\n" for row in reversed(selected)),
+    )
+    assert tally(checklist, results, design, observations) == 0
+    assert "4" in capsys.readouterr().out.splitlines()[0]
+    header, rows = csv_records(observations)
+    assert header == ["stratum", "population", "sample", "exceptions"]
+    assert {row["stratum"]: (row["population"], row["sample"], row["exceptions"]) for row in rows} == {
+        "Receiving": ("4", "2", "0"), "Returns": ("4", "2", "0"),
+    }
+
+    all_units = units["Receiving"] + units["Returns"]
+    possible_samples = [
+        set(first + second)
+        for first, second in product(combinations(units["Receiving"], 2), combinations(units["Returns"], 2))
+    ]
+    miss_risks = {}
+    for total in range(len(all_units) + 1):
+        most_misses = max(
+            sum(sample.isdisjoint(defects) for sample in possible_samples)
+            for defects in combinations(all_units, total)
+        )
+        miss_risks[total] = Fraction(most_misses, len(possible_samples))
+    expected_bound = max(total for total, risk in miss_risks.items() if risk > Fraction(1, 20))
+    assert expected_bound == 3
+    assert (miss_risks[3], miss_risks[4]) == (Fraction(1, 12), Fraction(1, 36))
+
+    assert main([
+        "audit", str(observations), "--design", str(design), "--tolerance-count", "3", "--json",
+    ]) == 0
+    audit = json.loads(capsys.readouterr().out)
+    assert audit["upper_bound"] == expected_bound
+    assert Fraction(audit["upper_miss_probability"]) == miss_risks[expected_bound]
+    assert audit["first_excluded"] == expected_bound + 1
+    assert Fraction(audit["first_excluded_miss_probability"]) == miss_risks[expected_bound + 1]
+    assert audit["tolerance_met"] is True
+
+
+def test_dirty_csv_exports_preserve_ids_and_roll_up_findings(tmp_path, capsys):
+    design = write_csv(
+        tmp_path, "design.csv",
+        '\ufeff\r\n STRATUM , POpuLation , SAMPLE ,Comment\r\n'
+        '"Bulk, aisle 4","1,250","1,000",Main pallet rack\r\n\r\n'
+        'Réception,2,2,Inbound bench\r\nHold,1,0,Quarantine shelf\r\n',
+    )
+    frame = write_csv(
+        tmp_path, "frame.csv",
+        '\ufeff\r\n Unit_ID , STRATUM , LoT_ID , Notes\r\n'
+        + "".join(f' BX-{number:05} ,"Bulk, aisle 4", L-042 ,{"Long export note " * 8}\r\n'
+                  for number in range(1250))
+        + '\r\n0002,Réception,L-042,Inbound bench\r\n"1,250",Réception,L-042,Inbound bench\r\n'
+        'H-003,Hold,L-042,Quarantine shelf\r\n',
+    )
+    checklist = tmp_path / "checklist.csv"
+    assert frame.stat().st_size > 128 * 1024
+    assert draw(frame, design, checklist, 54, "--details") == 0
+    summary = capsys.readouterr().out
+    assert "1,002" in summary.splitlines()[0]
+    assert "54" in summary and "Mersenne Twister" in summary
+    _, selected = csv_records(checklist)
+    assert {row["unit_id"] for row in selected if row["stratum"] == "Réception"} == {"0002", "1,250"}
+    assert Counter(row["stratum"] for row in selected) == {"Bulk, aisle 4": 1000, "Réception": 2}
+
+    with checklist.open("w", encoding="utf-8-sig", newline="") as destination:
+        writer = csv.writer(destination)
+        writer.writerow([" STRATUM ", "UNIT_ID ", " LoT_ID ", "Shift"])
+        writer.writerow([])
+        for row in selected:
+            writer.writerow([row["stratum"], row["unit_id"], row["lot_id"], "Second"])
+    results = tmp_path / "results.csv"
+    with results.open("w", encoding="utf-8-sig", newline="") as destination:
+        writer = csv.writer(destination)
+        writer.writerow([" RESULT ", " UNIT_ID ", "Inspector note"])
+        writer.writerow([])
+        for row in reversed(selected):
+            unit = row["unit_id"]
+            result = " EXCEPTION " if unit == "0002" else " OK "
+            writer.writerow([result, " " + unit + " ", "Visual inspection"])
+    observations = tmp_path / "observations.csv"
+    assert tally(checklist, results, design, observations, "--details") == 0
+    assert "procedure" in capsys.readouterr().out.splitlines()[0].lower()
+    _, totals = csv_records(observations)
+    assert {row["stratum"]: (row["population"], row["sample"], row["exceptions"]) for row in totals} == {
+        "Bulk, aisle 4": ("1250", "1000", "0"),
+        "Réception": ("2", "2", "1"),
+        "Hold": ("1", "0", "0"),
+    }
+    assert main(["audit", str(observations), "--design", str(design)]) == 1
+    assert capsys.readouterr().out.startswith("Exceptions found.")
+
+
+def test_draw_is_reproducible_when_exports_are_reordered_and_seed_matters(tmp_path):
+    header = "lot_id,stratum,unit_id\n"
+    rows = [f"L-042,{group},{group}-{number:02}\n" for group in ("A", "B") for number in range(12)]
+    frame = write_csv(tmp_path, "frame.csv", header + "".join(rows))
+    reordered_frame = write_csv(tmp_path, "reordered-frame.csv", header + "".join(reversed(rows)))
+    header = "stratum,population,sample\n"
+    design = write_csv(tmp_path, "design.csv", header + "B,12,4\nA,12,4\n")
+    reordered_design = write_csv(tmp_path, "reordered-design.csv", header + "A,12,4\nB,12,4\n")
+    first, repeated, reordered, different = (tmp_path / f"{name}.csv" for name in (
+        "first", "repeated", "reordered", "different",
+    ))
+
+    assert draw(frame, design, first) == 0
+    assert draw(frame, design, repeated) == 0
+    assert draw(reordered_frame, reordered_design, reordered) == 0
+    assert draw(frame, design, different, 55) == 0
+    assert first.read_bytes() == repeated.read_bytes() == reordered.read_bytes()
+    _, original = csv_records(first)
+    _, changed = csv_records(different)
+    assert {row["unit_id"] for row in original} != {row["unit_id"] for row in changed}
+
+
+def test_zero_sample_lot_carries_population_into_tally(tmp_path, capsys):
+    frame = write_csv(tmp_path, "frame.csv", "lot_id,stratum,unit_id\nL-042,Returns,Q-001\n")
+    design = write_csv(tmp_path, "design.csv", "stratum,population,sample\nReturns,1,0\n")
+    checklist = tmp_path / "checklist.csv"
+    results = write_csv(tmp_path, "results.csv", "unit_id,result\n")
+    observations = tmp_path / "observations.csv"
+
+    assert draw(frame, design, checklist) == 0
+    assert csv_records(checklist) == (["lot_id", "stratum", "unit_id"], [])
+    assert tally(checklist, results, design, observations) == 0
+    assert csv_records(observations) == (
+        ["stratum", "population", "sample", "exceptions"],
+        [{"stratum": "Returns", "population": "1", "sample": "0", "exceptions": "0"}],
+    )
+    capsys.readouterr()
+    assert main(["audit", str(observations), "--design", str(design), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["upper_bound"] == 1
+
+
+@pytest.mark.parametrize(
+    ("row", "column", "reason"),
+    [
+        ("L-042,Receiving,\r\n", "unit_id", "missing"),
+        ("L-042,Receiving,R-001\r\n", "unit_id", "duplicate"),
+        ("L-999,Receiving,R-002\r\n", "lot_id", "lot"),
+        ("L-042,Unplanned,R-002\r\n", "stratum", "design"),
+    ],
+)
+def test_draw_locates_bad_roster_rows_and_keeps_existing_output(tmp_path, capsys, row, column, reason):
+    design = write_csv(tmp_path, "design.csv", "stratum,population,sample\nReceiving,2,1\n")
+    frame = write_csv(
+        tmp_path, "frame.csv", "lot_id,stratum,unit_id\r\nL-042,Receiving,R-001\r\n\r\n" + row,
+    )
+    checklist = write_csv(tmp_path, "checklist.csv", "Existing checklist\n")
+
+    with pytest.raises(SystemExit) as error:
+        draw(frame, design, checklist)
+    assert error.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert str(frame) in captured.err and "line 4" in captured.err
+    assert "column" in captured.err and column in captured.err and reason in captured.err.lower()
+    assert checklist.read_text(encoding="utf-8") == "Existing checklist\n"
+
+
+def test_draw_rejects_an_incomplete_roster_with_the_design_location(tmp_path, capsys):
+    design = write_csv(tmp_path, "design.csv", "stratum,population,sample\nReceiving,2,1\n")
+    frame = write_csv(tmp_path, "frame.csv", "lot_id,stratum,unit_id\nL-042,Receiving,R-001\n")
+    checklist = tmp_path / "checklist.csv"
+
+    with pytest.raises(SystemExit) as error:
+        draw(frame, design, checklist)
+    assert error.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert str(frame) in captured.err and str(design) in captured.err
+    assert "line 2" in captured.err and "column" in captured.err and "population" in captured.err
+    assert not checklist.exists()
+
+
+@pytest.mark.parametrize(
+    ("rows", "bad_path", "line", "column", "reason"),
+    [
+        ("R-001,ok\n\nR-002,\n", "results.csv", 4, "result", "missing"),
+        ("R-001,ok\n\nR-002,passed\n", "results.csv", 4, "result", "exception"),
+        ("R-001,ok\n\nR-001,exception\n", "results.csv", 4, "unit_id", "duplicate"),
+        ("R-001,ok\n\nR-003,exception\n", "results.csv", 4, "unit_id", "checklist"),
+        ("R-001,ok\n", "checklist.csv", 3, "unit_id", "missing"),
+    ],
+)
+def test_tally_locates_invalid_or_missing_results(tmp_path, capsys, rows, bad_path, line, column, reason):
+    design = write_csv(tmp_path, "design.csv", "stratum,population,sample\nReceiving,2,2\n")
+    checklist = write_csv(
+        tmp_path, "checklist.csv", "lot_id,stratum,unit_id\nL-042,Receiving,R-001\nL-042,Receiving,R-002\n",
+    )
+    results = write_csv(tmp_path, "results.csv", "unit_id,result\n" + rows)
+    observations = tmp_path / "observations.csv"
+
+    with pytest.raises(SystemExit) as error:
+        tally(checklist, results, design, observations)
+    assert error.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert str(tmp_path / bad_path) in captured.err and f"line {line}" in captured.err
+    assert "column" in captured.err and column in captured.err and reason in captured.err.lower()
+    assert not observations.exists()
+
+
+def test_tally_rejects_a_checklist_with_fewer_units_than_planned(tmp_path, capsys):
+    design = write_csv(tmp_path, "design.csv", "stratum,population,sample\nReceiving,2,2\n")
+    checklist = write_csv(tmp_path, "checklist.csv", "lot_id,stratum,unit_id\nL-042,Receiving,R-001\n")
+    results = write_csv(tmp_path, "results.csv", "unit_id,result\nR-001,ok\n")
+    observations = tmp_path / "observations.csv"
+
+    with pytest.raises(SystemExit) as error:
+        tally(checklist, results, design, observations)
+    assert error.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert str(checklist) in captured.err and str(design) in captured.err
+    assert "line 2" in captured.err and "column" in captured.err and "sample" in captured.err
+    assert not observations.exists()
+
+
+@pytest.mark.parametrize("overwrite", ["frame", "design", "checklist", "results"])
+def test_unit_commands_cannot_overwrite_inputs(tmp_path, capsys, overwrite):
+    frame = write_csv(tmp_path, "frame.csv", "lot_id,stratum,unit_id\nL-042,Receiving,R-001\n")
+    design = write_csv(tmp_path, "design.csv", "stratum,population,sample\nReceiving,1,1\n")
+    checklist = write_csv(tmp_path, "checklist.csv", "lot_id,stratum,unit_id\nL-042,Receiving,R-001\n")
+    results = write_csv(tmp_path, "results.csv", "unit_id,result\nR-001,ok\n")
+    target = {"frame": frame, "design": design, "checklist": checklist, "results": results}[overwrite]
+    original = target.read_bytes()
+
+    with pytest.raises(SystemExit) as error:
+        if overwrite in ("frame", "design"):
+            draw(frame, design, target)
+        else:
+            tally(checklist, results, design, target)
+    assert error.value.code == 2
+    assert capsys.readouterr().out == ""
+    assert target.read_bytes() == original

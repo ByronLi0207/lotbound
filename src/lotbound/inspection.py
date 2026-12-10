@@ -1,0 +1,138 @@
+"""Draw unit checklists and reconcile completed inspections."""
+
+from collections import Counter
+from pathlib import Path
+from random import Random
+from typing import Iterator, Optional
+
+from .exchange import CsvLocation, read_unit_rows, read_workflow_design
+
+
+UNIT_COLUMNS = ("lot_id", "stratum", "unit_id")
+OBSERVATION_COLUMNS = ("stratum", "population", "sample", "exceptions")
+
+
+def _read_lot_units(
+    path: Path,
+    expected: dict[str, int],
+    locations: dict[tuple[str, str], CsvLocation],
+    design_header: CsvLocation,
+    count_column: str,
+) -> tuple[Optional[str], dict[str, tuple[str, CsvLocation]]]:
+    lot_id = None
+    units = {}
+    counts: Counter[str] = Counter()
+    for row in read_unit_rows(path, UNIT_COLUMNS):
+        lot, stratum, unit = (row[name] for name in UNIT_COLUMNS)
+        for name, value in (("lot_id", lot), ("unit_id", unit)):
+            if not value.isprintable():
+                raise ValueError(f"{row.location(name)}: Enter an ID using printable characters.")
+        if lot_id is None:
+            lot_id = lot
+        if lot != lot_id:
+            raise ValueError(
+                f"{row.location('lot_id')}: Found lot {lot!r} after lot {lot_id!r}. "
+                "Use a separate file for each lot."
+            )
+        if unit in units:
+            _, first = units[unit]
+            raise ValueError(
+                f"{row.location('unit_id')}: Duplicate unit ID {unit!r} (first on line {first.line}). "
+                "Keep one row per unit and use unique IDs."
+            )
+        if stratum not in expected:
+            raise ValueError(
+                f"{row.location('stratum')}: Stratum {stratum!r} is missing from {design_header}. "
+                "Check the stratum name and use the matching design."
+            )
+        counts[stratum] += 1
+        if counts[stratum] > expected[stratum]:
+            raise ValueError(
+                f"{row.location('stratum')}: Too many units for {stratum!r}. "
+                f"{locations[stratum, count_column]} expects {expected[stratum]:,}. "
+                "Check the export against the design."
+            )
+        units[unit] = (stratum, row.location("unit_id"))
+
+    for stratum, count in expected.items():
+        if counts[stratum] != count:
+            raise ValueError(
+                f"{locations[stratum, count_column]}: Expected {count:,} units for {stratum!r}, "
+                f"found {counts[stratum]:,} in {path}. Check for missing units or use the matching design."
+            )
+    return lot_id, units
+
+
+def _sample_units(ids: list[str], count: int, rng: Random) -> Iterator[str]:
+    # random() has a reproducibility guarantee across Python versions. Reject
+    # the short tail of its 53-bit range so every remaining index is equally likely.
+    width = 1 << 53
+    for index in range(count):
+        remaining = len(ids) - index
+        limit = width - width % remaining
+        value = int(rng.random() * width)
+        while value >= limit:
+            value = int(rng.random() * width)
+        selected = index + value % remaining
+        ids[index], ids[selected] = ids[selected], ids[index]
+        yield ids[index]
+
+
+def draw_checklist(
+    frame: Path, design: Path, seed: int,
+) -> tuple[str, int, list[tuple[str, int]], Iterator[tuple[str, str, str]]]:
+    strata, locations, header = read_workflow_design(design)
+    lot_id, units = _read_lot_units(
+        frame, {s.name: s.population for s in strata}, locations, header, "population"
+    )
+    assert lot_id is not None  # A validated design has a positive population.
+    by_stratum: dict[str, list[str]] = {s.name: [] for s in strata}
+    for unit, (stratum, _) in units.items():
+        by_stratum[stratum].append(unit)
+    counts = sorted((s.name, s.sample) for s in strata)
+
+    def checklist() -> Iterator[tuple[str, str, str]]:
+        rng = Random(seed)
+        for stratum, count in counts:
+            if count:
+                for unit in _sample_units(sorted(by_stratum[stratum]), count, rng):
+                    yield lot_id, stratum, unit
+
+    return lot_id, len(units), counts, checklist()
+
+
+def tally_results(
+    checklist: Path, results: Path, design: Path,
+) -> tuple[Optional[str], list[tuple[str, int, int, int]]]:
+    strata, locations, header = read_workflow_design(design)
+    lot_id, units = _read_lot_units(
+        checklist, {s.name: s.sample for s in strata}, locations, header, "sample"
+    )
+    seen: dict[str, CsvLocation] = {}
+    exceptions: Counter[str] = Counter()
+    for row in read_unit_rows(results, ("unit_id", "result")):
+        unit = row["unit_id"]
+        if unit in seen:
+            raise ValueError(
+                f"{row.location('unit_id')}: Duplicate result for {unit!r} (first on line {seen[unit].line}). "
+                "Keep one result per checklist unit."
+            )
+        if unit not in units:
+            raise ValueError(
+                f"{row.location('unit_id')}: Unit {unit!r} is outside checklist {checklist}. "
+                "Correct the ID or remove the extra result."
+            )
+        result = row["result"].casefold()
+        if result not in ("ok", "exception"):
+            raise ValueError(f"{row.location('result')}: Use 'ok' or 'exception', received {row['result']!r}.")
+        if result == "exception":
+            exceptions[units[unit][0]] += 1
+        seen[unit] = row.location("unit_id")
+
+    for unit, (_, location) in units.items():
+        if unit not in seen:
+            raise ValueError(
+                f"{location}: Missing inspection result for {unit!r} in {results}. "
+                "Add one row for this unit with its recorded result."
+            )
+    return lot_id, [(s.name, s.population, s.sample, exceptions[s.name]) for s in strata]
