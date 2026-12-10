@@ -5,6 +5,25 @@ Treat the published rows as one fixed review lot. Before the draw, set an exampl
 Download the labels file (40,638 bytes, retrieved 2026-12-10). The source lists the creators and citation. [SECOM source and credit](https://archive.ics.uci.edu/dataset/179/secom) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 The prepared files group rows by test month, add IDs by source row number, and turn sampled pass or fail labels into `ok` or `exception`. [Population](../examples/secom-population.csv) · [Frame](../examples/secom-frame.csv) · [Sampled results](../examples/secom-results.csv)
 
+## Plan from the supplied population
+
+Install LotBound and run this from the repository root. The default risk threshold is 5%.
+
+```sh
+lotbound plan examples/secom-population.csv --tolerance-count 78
+```
+
+```text
+Minimum sample: 58 of 1,567 units for a limit of 78 exceptions.
+Sample by stratum:
+  2008-07: 3
+  2008-08: 20
+  2008-09: 22
+  2008-10: 13
+```
+
+## Replay from the source labels
+
 Follow the [installation instructions](../README.md#install). In an empty directory, use the headerless labels file to build the input and draw a checklist.
 
 ```sh

@@ -36,19 +36,107 @@ Both commands exit with status 0 for this example. Verification returns the same
 
 After the quickstart, use `--alpha-file` to verify against the threshold recorded before inspection. [Verify with a threshold file](certificate.md#verify-with-a-threshold-file).
 
-### Check the warehouse certificates
+## Check the warehouse certificates
 
-Generate the bundled comparison report and verify its two certificates after installation.
+Generate the bundled comparison report and its two certificates.
 
 ```sh
 lotbound demo --output build/warehouse-demo
+```
+
+```text
+Uneven warehouse allocation
+Zero findings provide insufficient evidence for the exception limit.
+Upper bound: 776 (7.76%) at 95% nominal confidence | Limit: 200
+Inspected: 200 of 10,000 units
+One worst-case placement puts 776 exceptions in Returns, where 2 of 1,000 units were inspected.
+
+Proportional warehouse allocation
+Zero findings support the exception limit.
+Upper bound: 147 (1.47%) at 95% nominal confidence | Limit: 200
+Inspected: 200 of 10,000 units
+One worst-case placement puts 59 exceptions in Receiving, where 80 of 4,000 units were inspected.
+Open build/warehouse-demo/report.html.
+```
+
+Verify both certificates against the bundled inspection counts.
+
+```sh
 lotbound verify build/warehouse-demo/uneven.json \
   --plan src/lotbound/data/warehouse-uneven.csv --alpha 0.05 --tolerance-count 200 --json
 lotbound verify build/warehouse-demo/balanced.json \
   --plan src/lotbound/data/warehouse-balanced.csv --alpha 0.05 --tolerance-count 200 --json
 ```
 
-Open `build/warehouse-demo/report.html` to see the two allocations and their upper bounds.
+Both certificates return `"certificate_valid": true`. The uneven result has an upper bound of 776 and `"tolerance_met": false`. The proportional result has an upper bound of 147 and `"tolerance_met": true`.
+
+## Check the balanced warehouse design
+
+Assess the bundled 200-unit design before inspection. Set the exception limit to 200 and the risk threshold to 5%.
+
+```sh
+lotbound assess examples/warehouse-balanced.csv --tolerance-count 200
+```
+
+```text
+Zero findings would support the exception limit.
+Population: 10,000 | Planned sample: 200 | Tolerance: 200
+Review the planned sample counts in examples/warehouse-balanced.csv.
+```
+
+Pass the risk threshold explicitly to get the same output.
+
+```sh
+lotbound assess examples/warehouse-balanced.csv --alpha 0.05 --tolerance-count 200
+```
+
+### Publish a warehouse audit
+
+Choose an unused output directory on a filesystem with [native no-replace rename support](certificate.md#publish-audit-files). Try the small example with a limit of four exceptions and the default 5% risk threshold.
+
+```sh
+lotbound audit examples/plan.csv --tolerance-count 4 --output-dir build/audit
+```
+
+```text
+Zero findings support the exception limit.
+Upper bound: 4 (40%) at 95% nominal confidence | Limit: 4
+Inspected: 5 of 10 units
+One worst-case placement puts 4 exceptions in Back, where 1 of 5 units were inspected.
+Open build/audit/report.html.
+```
+
+Pass `--design` to check the counts against the preset design. This warehouse example uses a limit of 200 exceptions at 5% risk.
+
+```sh
+lotbound audit src/lotbound/data/warehouse-balanced.csv --design examples/warehouse-balanced.csv \
+  --alpha 0.05 --tolerance-count 200 --output-dir build/warehouse-audit
+```
+
+```text
+Zero findings support the exception limit.
+Upper bound: 147 (1.47%) at 95% nominal confidence | Limit: 200
+Inspected: 200 of 10,000 units
+One worst-case placement puts 59 exceptions in Receiving, where 80 of 4,000 units were inspected.
+Open build/warehouse-audit/report.html.
+```
+
+The output directory contains `report.html` and `certificate.json`.
+
+### Verify a warehouse certificate
+
+[Publish the warehouse audit](#publish-a-warehouse-audit) first. Check its certificate against the inspection counts and the preset threshold and limit.
+
+```sh
+lotbound verify build/warehouse-audit/certificate.json --plan src/lotbound/data/warehouse-balanced.csv \
+  --alpha 0.05 --tolerance-count 200
+```
+
+```text
+Verified result. Zero findings support the exception limit.
+Upper bound: 147 | Limit: 200
+Inspection counts match src/lotbound/data/warehouse-balanced.csv.
+```
 
 ### Compare designs before inspection
 
@@ -75,6 +163,21 @@ lotbound assess examples/design-unsampled.csv examples/design.csv \
 ## Plan a warehouse sample
 
 This synthetic lot has 10,000 units across four groups. Before inspection, set a limit of 200 exceptions and a 5% risk threshold. Find the smallest sample using the group populations in the sample warehouse file.
+
+```sh
+lotbound plan examples/warehouse-balanced.csv --tolerance-count 200
+```
+
+```text
+Minimum sample: 147 of 10,000 units for a limit of 200 exceptions.
+Sample by stratum:
+  Receiving: 59
+  Reserve: 44
+  Pick faces: 29
+  Returns: 15
+```
+
+Use `--design-out` to save the allocation for `assess` or `draw`.
 
 ```sh
 lotbound plan examples/warehouse-balanced.csv --alpha 0.05 --tolerance-count 200 \
@@ -157,17 +260,52 @@ Open build/warehouse/uneven.html.
 
 These synthetic receiving records use a design in the format written by `plan --design-out`. Use a new output path for each draw and tally.
 
+### Draw a checklist
+
+Run `lotbound draw --help` to see the required frame, design, seed, and output path. The help begins with this usage line.
+
+```text
+usage: lotbound draw [-h] --seed SEED --output OUTPUT [--details] frame design
+```
+
 ```sh
 lotbound draw examples/unit-frame.csv examples/design.csv --seed 2026 --output build/checklist.csv
-lotbound tally build/checklist.csv examples/unit-results.csv --design examples/design.csv --output build/observations.csv
-lotbound audit build/observations.csv --design examples/design.csv --alpha 0.05 --tolerance-count 4
 ```
 
 ```text
 Checklist ready for lot RCV-241017-06: 5 of 10 units.
 Share build/checklist.csv with the inspection team.
+```
+
+The frame and checklist use `lot_id,stratum,unit_id` for one lot with unique unit IDs. Keep the frame, design, and seed to repeat the draw. The command sorts strata and IDs, then uses Python's Mersenne Twister and a partial Fisher-Yates shuffle without replacement. Use `--details` for per-stratum counts. For a workflow with real manufacturing records, see the [SECOM line-test case](case-secom.md).
+
+### Tally the checklist results
+
+[Draw the checklist](#draw-a-checklist) first. Return one `unit_id,result` row per selected unit with `ok` or `exception`. If the results include `lot_id`, fill it in on every row with the same ID as the checklist.
+
+Run `lotbound tally --help` to see the required checklist, results, design, and output path.
+
+```text
+usage: lotbound tally [-h] --design DESIGN --output OUTPUT [--details]
+                      checklist results
+```
+
+```sh
+lotbound tally build/checklist.csv examples/unit-results.csv --design examples/design.csv --output build/observations.csv
+```
+
+```text
 Inspection reconciled for lot RCV-241017-06: 5 units checked, 0 exceptions.
 Inspection counts written to build/observations.csv.
+```
+
+### Audit the checklist counts
+
+```sh
+lotbound audit build/observations.csv --design examples/design.csv --alpha 0.05 --tolerance-count 4
+```
+
+```text
 Zero findings support the exception limit.
 Upper bound: 4 (40%) at 95% nominal confidence | Limit: 4
 Inspected: 5 of 10 units
@@ -175,17 +313,38 @@ One worst-case placement puts 4 exceptions in Back, where 1 of 5 units were insp
 Review the inspection counts in build/observations.csv.
 ```
 
-The frame and checklist use `lot_id,stratum,unit_id` for one lot with unique unit IDs. Return one `unit_id,result` row per selected unit with `ok` or `exception`. If the results include `lot_id`, fill it in on every row with the same ID as the checklist.
-Keep the frame, design and seed to repeat the draw. It sorts strata and IDs, then uses Python's Mersenne Twister and a partial Fisher-Yates shuffle without replacement. Use `--details` for per-stratum counts.
+## Archive a receiving inspection
 
-To file a receiving decision with a report and certificate, follow the [receiving case](case-receiving.md#archive-a-receiving-inspection).
+Create the design, checklist, and results using the [receiving case setup](case-receiving.md#build-the-sample-and-results). Use the recorded seed and preset risk and limit. Choose an unused directory on a filesystem with [native no-replace rename support](certificate.md#publish-audit-files).
+
+```sh
+lotbound archive build/receiving/checklist.csv build/receiving/results.csv \
+  --design build/receiving/design.csv --inspection-record examples/receiving-inspection.csv \
+  --seed 20261210 --alpha 0.05 --tolerance-count 3 --output-dir build/receiving/archive
+```
+
+```text
+Zero findings support the exception limit.
+Archive written to build/receiving/archive (summary.csv, report.html, certificate.json).
+Upper bound: 3 (25%) at 95% nominal confidence | Limit: 3
+Inspected: 6 of 12 units
+```
+
+The receiving case describes the archive files and how to verify the certificate. [Receiving inspection archive](case-receiving.md#archive-a-receiving-inspection).
 
 ## Hand off a week of receipts
 
 Use one inspection record per receipt and one reconciled count row per pallet. The [inspection records](../examples/receiving-week-records.csv) and [pallet counts](../examples/receiving-week-counts.csv) below are synthetic.
 
+Run `lotbound weekly --help` to see the inputs and output options.
+
+```text
+usage: lotbound weekly [-h] [--alpha ALPHA] --output OUTPUT records counts
+```
+
 ```sh
-lotbound weekly examples/receiving-week-records.csv examples/receiving-week-counts.csv --alpha 0.05 --output build/receiving-week.csv
+lotbound weekly examples/receiving-week-records.csv examples/receiving-week-counts.csv \
+  --alpha 0.05 --output build/receiving-week.csv
 ```
 
 ```text
@@ -235,10 +394,6 @@ The quickstart supports a limit of four exceptions at 5% risk, with an upper bou
 lotbound audit examples/plan.csv --design examples/design.csv --alpha 0.01 --tolerance-count 4
 ```
 
-Prepare a UTF-8 CSV up to 128 KiB with one row per stratum. Use `stratum,population` for `plan`, `stratum,population,sample` for `assess`, and `stratum,population,sample,exceptions` for `audit` and `compare`. Each required field needs a value. Headers can be reordered and are matched without regard to case or surrounding whitespace. With `audit --design`, an optional `lot_id` column must contain one consistent ID on every row. If both files include it, their IDs must match. Other extra named columns are ignored. Remove `exceptions` from design files for `assess`. Use whole counts. In quoted numbers such as `"1,200.00"`, commas mark thousands and a period marks the decimal point.
-
-LotBound trims leading and trailing whitespace from stratum names before checking uniqueness. Enter zero in the `exceptions` column after a zero-finding inspection. Set `sample` to zero for an unsampled stratum and include it in the population.
-
 `--tolerance-count` accepts any integer from zero through the lot size. Keep the preset tolerance in your inspection record. Verification uses the tolerance from the certificate when present. Pass `--tolerance-count` to check it against the inspection record or to supply a value for a certificate without one. Use `--plan` and `--alpha` to require a match with the agreed plan and threshold. When the exact threshold is too long for a command-line argument, use `--alpha-file`. The verifier checks the certified placements by local exchange inequalities and recomputes their exact probabilities. [Certificate fields and verification](certificate.md).
 
 ### Compare two plans
@@ -249,6 +404,21 @@ Pass two zero-finding CSVs with the same stratum names and population sizes. Sam
 lotbound compare src/lotbound/data/warehouse-uneven.csv \
   src/lotbound/data/warehouse-balanced.csv --alpha 0.05 --tolerance-count 200 \
   --primary-label Uneven --comparison-label Proportional --report build/comparison.html
+```
+
+```text
+Plan A: Uneven sample allocation
+Zero findings provide insufficient evidence for the exception limit.
+Upper bound: 776 (7.76%) at 95% nominal confidence | Limit: 200
+Inspected: 200 of 10,000 units
+One worst-case placement puts 776 exceptions in Returns, where 2 of 1,000 units were inspected.
+
+Plan B: Proportional sample allocation
+Zero findings support the exception limit.
+Upper bound: 147 (1.47%) at 95% nominal confidence | Limit: 200
+Inspected: 200 of 10,000 units
+One worst-case placement puts 59 exceptions in Receiving, where 80 of 4,000 units were inspected.
+Open build/comparison.html.
 ```
 
 Add `--json` to `audit`, `compare`, or `verify` for machine-readable summaries, including the tolerance count and decision. [JSON output fields](certificate.md#cli-json-summaries).
@@ -271,10 +441,25 @@ assert verify(result)
 
 [Python API reference](python-api.md) covers validation, return types, and ties.
 
+## Input files
+
+Use UTF-8 CSV. Population, design, and observation files can be up to 128 KiB. Use one row per stratum in these files.
+
+- For `plan`, use `stratum,population`.
+- For `assess`, use `stratum,population,sample`. Remove the `exceptions` column from design files.
+- For `audit` and `compare`, use `stratum,population,sample,exceptions`.
+- For the frame and checklist, use `lot_id,stratum,unit_id`. Use `unit_id,result` for checklist results, with `ok` or `exception`. If the results include `lot_id`, it must match the checklist in every row.
+
+Fill in each required field. Header order, case, and surrounding whitespace can vary. With `audit --design`, an optional `lot_id` must be consistent in every row. When both files include it, their IDs must match. Other extra named columns are ignored. Use whole counts. In quoted numbers such as `"1,200.00"`, commas mark thousands and a period marks the decimal point.
+
+LotBound trims leading and trailing whitespace from stratum names before checking uniqueness. Enter zero in `exceptions` after a zero-finding inspection. Include each unsampled stratum with `sample` set to zero.
+
 ## Assumptions and limits
 
-See the [README](../README.md#assumptions-and-limits) for input size limits and exit statuses.
-
+- Set `--tolerance-count` and `--alpha` before inspection. The default alpha is 0.05.
+- Sample randomly without replacement within each stratum and independently across strata. Classify each sampled unit correctly.
+- Include 1 to 128 strata and up to 1,000,000 units. Include unsampled strata with `sample` set to zero.
+- A completed zero-finding audit exits 0 even if the evidence is insufficient. An audit or archive with valid positive findings exits 1 without writing result files. Follow your inspection procedure. Invalid input exits 2.
 - The result is a one-sided frequentist confidence bound for the total number of exceptional units across the strata. The upper endpoint is inclusive. A total is excluded when its maximum miss probability is at most `alpha`. Across repeated samples under the design, the procedure covers the true count at least `1 - alpha` of the time when any finding yields the full-lot bound.
 - Sequential stopping, unequal selection probabilities within a stratum, measurement error, and weighted severities require different methods.
 - Use unique, printable stratum names of up to 64 characters. The `assess`, `audit`, and `compare` commands take `alpha` as a decimal with up to 12 places. For `verify`, the expected threshold can also be an exact fraction with decimal or `0x` hexadecimal integers. Large fixed-total queries can require large exact integers.
