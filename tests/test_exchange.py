@@ -1,3 +1,4 @@
+import json
 from fractions import Fraction
 from io import StringIO
 
@@ -20,6 +21,17 @@ DESIGN_HEADER = "stratum,population,sample\n"
 
 def read_rows(rows):
     return read_plan(StringIO(HEADER + rows, newline=""))
+
+
+@pytest.mark.parametrize("limit", [None, False, -1, 1.0, 6])
+def test_certificate_rejects_invalid_embedded_tolerance(tmp_path, limit):
+    result = audit([Stratum("Receiving", 5, 2)])
+    record = json.loads(certificate_text(result, 4))
+    record["tolerance_count"] = limit
+    path = tmp_path / "certificate.json"
+    path.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(ValueError, match="Tolerance must be an integer count"):
+        read_certificate(path)
 
 
 def test_duplicate_names_report_both_physical_record_start_lines():

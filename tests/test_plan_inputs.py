@@ -68,13 +68,8 @@ def test_audit_design_matches_reordered_rows_and_keeps_observed_certificate_orde
     capsys.readouterr()
 
     reordered = write_csv(tmp_path, "reordered.csv", PLAN_HEADER, "Back,5,1,0\nFront,5,2,0\n")
-    with pytest.raises(SystemExit) as error:
-        cli.main(["verify", str(certificate), "--plan", str(reordered)])
-    assert error.value.code == 2
-    message = capsys.readouterr().err
-    assert "strata differ" in message
-    assert "Stratum order differs at data row 1" in message
-    assert "'Front' in the first input, 'Back' in the second" in message
+    assert cli.main(["verify", str(certificate), "--plan", str(reordered)]) == 0
+    assert "Inspection counts match" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

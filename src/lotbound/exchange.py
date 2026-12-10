@@ -4,7 +4,6 @@ import csv
 import json
 import re
 from fractions import Fraction
-from hashlib import sha256
 from io import StringIO
 from itertools import chain
 from pathlib import Path
@@ -17,6 +16,7 @@ from .core import (
     Witness,
     _StrataValidationError,
     _validated_strata,
+    validate_tolerance,
     verify,
 )
 
@@ -41,11 +41,9 @@ def _read_text(path: Path, limit: int, *, encoding: str = "utf-8-sig") -> str:
     return _read_bytes(path, limit).decode(encoding)
 
 
-def _is_sha256(value: object) -> bool:
-    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
-
-
-def _read_strata_csv(stream: TextIO, required: list[str]) -> tuple[Stratum, ...]:
+def _read_strata_csv(
+    stream: TextIO, required: list[str], observations: Optional[list[int]] = None
+) -> tuple[Stratum, ...]:
     source = iter(stream)
     first_line = next(source, "").removeprefix("\ufeff")
     reader = csv.reader(chain((first_line,), source), skipinitialspace=True, strict=True)
@@ -121,12 +119,14 @@ def _read_strata_csv(stream: TextIO, required: list[str]) -> tuple[Stratum, ...]
                             'Put comma-grouped counts in double quotes, for example "1,250".'
                         )
                     counts[name] = int(count.replace(",", ""))
-                if counts.get("exceptions", 0) != 0:
-                    raise ValueError(
-                        f"CSV line {line}, column {columns['exceptions'] + 1} ('exceptions'): "
-                        "audit requires zero exceptions. Check the recorded count. "
-                        "Use a method for nonzero findings if this count is correct."
-                    )
+                findings = counts.get("exceptions", 0)
+                if findings:
+                    location = f"CSV line {line}, column {columns['exceptions'] + 1} ('exceptions')"
+                    if findings > counts["sample"]:
+                        raise ValueError(f"{location}: exception count cannot exceed the sample count.")
+                    if observations is None:
+                        raise ValueError(f"{location}: expected zero exceptions. Use audit for observations.")
+                    observations.append(findings)
                 lines.append(line)
                 yield Stratum(values["stratum"], counts["population"], counts.get("sample", 0))
 
@@ -156,10 +156,12 @@ def read_plan(stream: TextIO) -> tuple[Stratum, ...]:
     return _read_strata_csv(stream, _PLAN_HEADER)
 
 
-def _read_strata_file(path: Path, required: list[str]) -> tuple[Stratum, ...]:
+def _read_strata_file(
+    path: Path, required: list[str], observations: Optional[list[int]] = None
+) -> tuple[Stratum, ...]:
     try:
         stream = StringIO(_read_text(path, _CSV_BYTES, encoding="utf-8"), newline="")
-        return _read_strata_csv(stream, required)
+        return _read_strata_csv(stream, required, observations)
     except UnicodeDecodeError as error:
         raise UnicodeDecodeError(
             error.encoding, error.object, error.start, error.end,
@@ -171,6 +173,13 @@ def _read_strata_file(path: Path, required: list[str]) -> tuple[Stratum, ...]:
 
 def read_plan_file(path: Path) -> tuple[Stratum, ...]:
     return _read_strata_file(path, _PLAN_HEADER)
+
+
+def read_observations_file(path: Path) -> tuple[tuple[Stratum, ...], int]:
+    """Read a validated inspection CSV and its total count of findings."""
+    observations: list[int] = []
+    strata = _read_strata_file(path, _PLAN_HEADER, observations)
+    return strata, sum(observations)
 
 
 def read_design(stream: TextIO) -> tuple[Stratum, ...]:
@@ -203,7 +212,7 @@ def _witness_record(witness: Optional[Witness]) -> Optional[dict]:
     }
 
 
-def certificate_text(result: AuditResult) -> str:
+def certificate_text(result: AuditResult, tolerance: Optional[int] = None) -> str:
     payload = {
         "schema_version": 1,
         "alpha": _fraction_record(result.alpha),
@@ -214,6 +223,10 @@ def certificate_text(result: AuditResult) -> str:
         "upper": _witness_record(result.upper),
         "first_excluded": _witness_record(result.first_excluded),
     }
+    if tolerance is not None:
+        validate_tolerance(tolerance, sum(item.population for item in result.strata))
+        payload["schema_version"] = 2
+        payload["tolerance_count"] = tolerance
     # ASCII JSON has one UTF-8 byte per character, including the final newline.
     text = json.dumps(payload, ensure_ascii=True, indent=2) + "\n"
     if len(text) > _CERTIFICATE_BYTES:
@@ -232,7 +245,7 @@ def _unique_keys(pairs: list) -> dict:
 
 def _record(value: object, *keys: str) -> dict:
     if not isinstance(value, dict) or value.keys() != set(keys):
-        raise ValueError("Certificate fields do not match schema version 1.")
+        raise ValueError("Invalid certificate fields.")
     return value
 
 
@@ -259,22 +272,19 @@ def _parse_witness(value: object) -> Witness:
     return Witness(tuple(defects), _parse_fraction(record["probability"]))
 
 
-def read_certificate(path: Path, *, expected_sha256: Optional[str] = None) -> AuditResult:
-    """Independently check an audit certificate and, if set, its expected digest."""
-    content = _read_bytes(path, _CERTIFICATE_BYTES)
-    if expected_sha256 is not None:
-        if not _is_sha256(expected_sha256):
-            raise ValueError("Expected certificate SHA-256 must use 64 lowercase hexadecimal characters.")
-        if sha256(content).hexdigest() != expected_sha256:
-            raise ValueError("Certificate SHA-256 does not match the expected digest.")
+def read_audit_record(path: Path) -> tuple[AuditResult, Optional[int]]:
+    """Check an audit certificate and read its preset tolerance, if recorded."""
     try:
-        payload = json.loads(content.decode("utf-8-sig"), object_pairs_hook=_unique_keys)
+        payload = json.loads(_read_text(path, _CERTIFICATE_BYTES), object_pairs_hook=_unique_keys)
     except (json.JSONDecodeError, RecursionError) as error:
         raise ValueError("Invalid certificate JSON.") from error
-    record = _record(payload, "schema_version", "alpha", "strata", "upper", "first_excluded")
-    version = record["schema_version"]
-    if type(version) is not int or version != 1:
+    version = payload.get("schema_version") if isinstance(payload, dict) else None
+    if type(version) is not int or version not in (1, 2):
         raise ValueError("Unsupported certificate schema version.")
+    fields = ["schema_version", "alpha", "strata", "upper", "first_excluded"]
+    if version == 2:
+        fields.append("tolerance_count")
+    record = _record(payload, *fields)
     strata = record["strata"]
     if not isinstance(strata, list) or not 1 <= len(strata) <= MAX_STRATA:
         raise ValueError("Certificate has invalid strata.")
@@ -287,4 +297,13 @@ def read_certificate(path: Path, *, expected_sha256: Optional[str] = None) -> Au
     )
     if not verify(result):
         raise ValueError("Certificate failed its allocation, probability or risk check.")
+    tolerance = record.get("tolerance_count")
+    if version == 2:
+        validate_tolerance(tolerance, sum(item.population for item in result.strata))
+    return result, tolerance
+
+
+def read_certificate(path: Path) -> AuditResult:
+    """Independently check an audit certificate and return its calculated result."""
+    result, _ = read_audit_record(path)
     return result

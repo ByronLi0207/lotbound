@@ -3,11 +3,6 @@ on:
   push:
   pull_request:
   workflow_dispatch:
-    inputs:
-      browser_check:
-        description: Check the Chromium preview and 320px layout in this manual run
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -30,20 +25,21 @@ jobs:
             python: "3.14"
           - runner: ubuntu-24.04
             python: "3.12"
+            package: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.11.26"
-      - name: Test and reproduce release artifacts
+      - name: Run tests and check installed packages on the packaging runner
         env:
           UV_PYTHON: ${{ matrix.python }}
+          LOTBOUND_PACKAGE_SMOKE: ${{ matrix.package == true }}
         run: bash scripts/ci.sh
       - name: Check tag and checksum the tested distributions
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && matrix.runner == 'ubuntu-24.04' && matrix.python == '3.12'
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && matrix.package
         shell: bash
         run: |
           version_code='from importlib.metadata import version; print(version("lotbound"))'
@@ -64,7 +60,7 @@ jobs:
           sha256sum -- "${wheels[0]}" "${sdists[0]}" > SHA256SUMS
           sha256sum -c SHA256SUMS
       - name: Retain tested distributions from a version tag
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && matrix.runner == 'ubuntu-24.04' && matrix.python == '3.12'
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && matrix.package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lotbound-${{ github.ref_name }}-distributions
@@ -89,8 +85,8 @@ jobs:
       - name: Regenerate and compare the independent R fixture
         run: Rscript --vanilla scripts/verify_r_reference.R
 
-  windows-wheel:
-    name: Windows tests and wheel with Python 3.12
+  windows:
+    name: Windows tests with Python 3.12
     runs-on: windows-2025
     timeout-minutes: 10
     env:
@@ -99,11 +95,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.11.26"
-      - name: Run locked tests and scan Git index and history
+      - name: Run locked tests
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -112,55 +107,6 @@ jobs:
           uv sync --locked
           uv run --locked python --version
           uv run --locked pytest -q
-      - name: Build, scan, install and reproduce the wheel demo
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $true
-          uv build --no-sources --out-dir build/ci-dist
-          $wheels = @(Get-ChildItem build/ci-dist -Filter '*.whl' -File)
-          $sdists = @(Get-ChildItem build/ci-dist -Filter '*.tar.gz' -File)
-          if ($wheels.Count -ne 1 -or $sdists.Count -ne 1) {
-            throw 'Expected exactly one wheel and one source archive.'
-          }
-          $wheel = $wheels[0].FullName
-          $sdist = $sdists[0].FullName
-          uv run --locked --no-dev lotbound demo --output build/ci-demo
-          uv venv --clear build/ci-wheel-venv
-          uv pip install --python build/ci-wheel-venv/Scripts/python.exe --no-index --no-deps $wheel
-          Push-Location build
-          try {
-            & .\ci-wheel-venv\Scripts\lotbound.exe demo --output ci-wheel-demo
-            foreach ($design in 'uneven', 'balanced') {
-              $plan = "../src/lotbound/data/warehouse-$design.csv"
-              & .\ci-wheel-venv\Scripts\lotbound.exe verify "ci-wheel-demo/$design.json" --alpha 0.05 --plan $plan
-            }
-          } finally {
-            Pop-Location
-          }
-          foreach ($file in 'report.html', 'uneven.json', 'balanced.json') {
-            $sourceHash = (Get-FileHash "build/ci-demo/$file" -Algorithm SHA256).Hash
-            $wheelHash = (Get-FileHash "build/ci-wheel-demo/$file" -Algorithm SHA256).Hash
-            if ($sourceHash -ne $wheelHash) {
-              throw "Source and wheel output differs for $file."
-            }
-          }
-          $trackedHash = (Get-FileHash assets/warehouse-report.html -Algorithm SHA256).Hash
-          $freshHash = (Get-FileHash build/ci-demo/report.html -Algorithm SHA256).Hash
-          if ($trackedHash -ne $freshHash) {
-            throw 'Fresh demo HTML differs from the tracked report.'
-          }
-          foreach ($design in 'uneven', 'balanced') {
-            $certificate = "assets/warehouse-$design.json"
-            $trackedHash = (Get-FileHash $certificate -Algorithm SHA256).Hash
-            $freshHash = (Get-FileHash "build/ci-demo/$design.json" -Algorithm SHA256).Hash
-            if ($trackedHash -ne $freshHash) {
-              throw "Fresh $design certificate differs from the tracked certificate."
-            }
-            uv run --locked --no-dev lotbound verify $certificate --alpha 0.05 `
-              --plan "src/lotbound/data/warehouse-$design.csv"
-          }
-          Write-Host 'Source and wheel demo artifacts are identical.'
 
   macos-filesystem:
     name: macOS CLI filesystem tests with Python 3.12

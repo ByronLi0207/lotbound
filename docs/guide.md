@@ -14,20 +14,10 @@ uv run --locked --no-dev lotbound assess examples/design.csv --alpha 0.05 --tole
 uv run --locked --no-dev lotbound audit examples/plan.csv --design examples/design.csv \
   --alpha 0.05 --tolerance-count 4 --output-dir build/inspection
 uv run --locked --no-dev lotbound verify build/inspection/certificate.json \
-  --decision build/inspection/decision.json --plan examples/plan.csv --alpha 0.05 \
-  --tolerance-count 4 --json
+  --plan examples/plan.csv --alpha 0.05 --tolerance-count 4 --json
 ```
 
-With native rename support, this example exits with status 0 throughout. The design's maximum chance of missing all 5 exceptions is 4% (1/25). After zero findings, the audit retains 4, excludes 5, and publishes `certificate.json`, `report.html`, and `decision.json` together. Verify against the plan, alpha, and tolerance from the original inspection record. The decision file's digest checks that its certificate bytes match. The original record establishes when the tolerance was set. This verification returns `"certificate_valid": true` and `"tolerance_met": true`.
-
-To evaluate the same certificate against a different threshold, supply that count directly in a separate invocation.
-
-```sh
-uv run --locked --no-dev lotbound verify build/inspection/certificate.json \
-  --plan examples/plan.csv --alpha 0.05 --tolerance-count 3 --json
-```
-
-This also exits with status 0 and returns `"tolerance_met": false`. Verification errors, including an expected value that conflicts with a supplied decision record, exit with status 2. [Certificate and decision record](certificate.md).
+With native rename support, the example exits with status 0 throughout. The design's maximum chance of missing all 5 exceptions is 4% (1/25). After zero findings, the audit retains 4, excludes 5, and publishes `certificate.json` and `report.html` together. The certificate includes the preset tolerance. Verify against the plan, alpha, and tolerance from the original inspection record, which establishes when the tolerance was set. This verification returns `"certificate_valid": true` and `"tolerance_met": true`. Verification exits 2 if the supplied tolerance conflicts with the stored value. [Certificate format](certificate.md).
 
 ### Export individual files
 
@@ -36,24 +26,26 @@ After installing and assessing the design, run the audit and verification with e
 ```sh
 uv run --locked --no-dev lotbound audit examples/plan.csv --design examples/design.csv \
   --alpha 0.05 --tolerance-count 4 --certificate build/inspection-files/certificate.json \
-  --report build/inspection-files/report.html --decision build/inspection-files/decision.json
+  --report build/inspection-files/report.html
 uv run --locked --no-dev lotbound verify build/inspection-files/certificate.json \
-  --decision build/inspection-files/decision.json --plan examples/plan.csv --alpha 0.05 \
-  --tolerance-count 4 --json
+  --plan examples/plan.csv --alpha 0.05 --tolerance-count 4 --json
 ```
 
 Both commands exit with status 0 for this example. Verification returns the same tolerance decision as the directory workflow.
 
 ### Check the warehouse certificates
 
-Verify the exact witnesses in the two linked warehouse certificates after installation.
+Generate the bundled comparison report and verify its two certificates after installation.
 
 ```sh
+uv run --locked --no-dev lotbound demo --output build/warehouse-demo
 for design in uneven balanced; do
-  uv run --locked --no-dev lotbound verify "assets/warehouse-$design.json" \
+  uv run --locked --no-dev lotbound verify "build/warehouse-demo/$design.json" \
     --plan "src/lotbound/data/warehouse-$design.csv" --alpha 0.05 --tolerance-count 200 --json
 done
 ```
+
+Open `build/warehouse-demo/report.html` to see the two allocations and their upper bounds.
 
 ### Compare designs before inspection
 
@@ -61,10 +53,10 @@ Run `assess` on the two warehouse designs to compare their sample budgets and ri
 
 ```sh
 uv run --locked --no-dev lotbound assess examples/warehouse-uneven.csv \
-  examples/warehouse-balanced.csv --alpha 0.05 --tolerance-count 200
+  examples/warehouse-balanced.csv --alpha 0.05 --tolerance-count 200 --details
 ```
 
-The maximum chance of missing all 201 exceptions is about 63.82% for the uneven design and 1.65% for the proportional design. The design files must describe the same named strata and populations. Their sample counts and row order can differ. Both text and JSON include a hypothetical placement of exceptions that attains the maximum miss probability. Add `--exact-risk` for full fractions in text output or `--json` for machine-readable exact results. If `T` equals the lot size, there is no unacceptable total to assess.
+The maximum chance of missing all 201 exceptions is about 63.82% for the uneven design and 1.65% for the proportional design. The design files must describe the same named strata and populations. Their sample counts and row order can differ. Detailed text and JSON include a hypothetical placement of exceptions that attains the maximum miss probability. Add `--exact-risk` for full fractions in text output or `--json` for machine-readable exact results. If `T` equals the lot size, there is no unacceptable total to assess.
 
 When a design passes the risk check, its maximum miss chance at `T + 1` bounds the probability of a supporting decision for every unacceptable lot. The chance of zero findings at an acceptable total depends on the actual placement of exceptions. [Decision rule and example](method.md#assess-a-preset-tolerance), [runnable Python comparison](python-api.md#assess-a-plan-before-inspection).
 
@@ -98,7 +90,7 @@ Prepare a UTF-8 CSV up to 128 KiB with one row per stratum. Use `stratum,populat
 
 LotBound trims leading and trailing whitespace from stratum names before checking uniqueness. Enter zero in the `exceptions` column after a zero-finding inspection. Set `sample` to zero for an unsampled stratum and include it in the population.
 
-`--tolerance-count` accepts any integer from zero through the lot size. Keep the preset tolerance in your inspection record. Use `--decision` to evaluate the certified bound against the tolerance in an exported record, or pass `--tolerance-count` directly. Use `--plan` and `--alpha` to require a match with the agreed plan and threshold. When the exact threshold is too long for a command-line argument, use `--alpha-file`. The verifier checks the certified placements by local exchange inequalities and recomputes their exact probabilities. [Certificate fields and verification](certificate.md).
+`--tolerance-count` accepts any integer from zero through the lot size. Keep the preset tolerance in your inspection record. Verification uses the tolerance from the certificate when present. Pass `--tolerance-count` to check it against the inspection record or to supply a value for a certificate without one. Use `--plan` and `--alpha` to require a match with the agreed plan and threshold. When the exact threshold is too long for a command-line argument, use `--alpha-file`. The verifier checks the certified placements by local exchange inequalities and recomputes their exact probabilities. [Certificate fields and verification](certificate.md).
 
 ### Compare two plans
 
@@ -134,7 +126,7 @@ assert verify(result)
 
 - The strata cover the whole lot without overlaps. Each stratum's sample is fixed in size, drawn uniformly without replacement and independently of the other strata. Each inspected unit is classified correctly as conforming or exceptional.
 - The result is a one-sided frequentist confidence bound for the total number of exceptional units across the strata. The upper endpoint is inclusive. A total is excluded when its maximum miss probability is at most `alpha`. Across repeated samples under the design, the procedure covers the true count at least `1 - alpha` of the time when any finding yields the full-lot bound.
-- The model covers a single inspection with zero observed exceptions. Positive findings, sequential stopping, unequal selection probabilities within a stratum, measurement error, and weighted severities require different methods.
+- The model covers a single inspection with zero observed exceptions. An audit with valid positive findings exits 1 and directs you to your inspection procedure. Sequential stopping, unequal selection probabilities within a stratum, measurement error, and weighted severities require different methods.
 - Inputs support 1 to 128 strata and up to 1,000,000 units in total. Use unique, printable stratum names of up to 64 characters. The `assess`, `audit`, and `compare` commands take `alpha` as a decimal with up to 12 places. For `verify`, the expected threshold can also be an exact fraction with decimal or `0x` hexadecimal integers. Large fixed-total queries can require large exact integers.
 - The report gives a hypothetical allocation that attains the maximum miss probability. With tied optimal placements, the CSV row order can change the placement shown while the bound and maximum miss probability stay the same. Nominal confidence is exact for CLI decimal thresholds. Miss probabilities are rounded for display, and endpoint labels show their exact relation to alpha. The certificate contains the exact fractions.
 
@@ -142,7 +134,7 @@ assert verify(result)
 
 The no-finding probability in a stratum is hypergeometric. Adding another exception multiplies this probability by a nonincreasing factor. Selecting the largest factors across strata gives the exact maximum, and a binary search finds its crossing of the risk threshold. LotBound ranks the factors with integers and compares probabilities as exact fractions. [Derivation, complexity, and sources](method.md).
 
-The tests enumerate small populations and samples to check exact maximum probabilities and coverage. They also compare 33 probabilities against a checked-in fixture generated with base R, including two published stratified designs. A separate CI job regenerates that fixture with R 4.5.2 and compares the values within tolerance. One printed endpoint differs from the exact first-excluded count under the paper's convention. The method notes give both exact boundaries. [Reference examples and reproduction](method.md#reference-checks), [reproducible timings](method.md#reproduce-the-performance-measurements).
+The tests enumerate small populations and samples to check exact maximum probabilities and coverage. They also compare 33 probabilities against a checked-in fixture generated with base R, including two published stratified designs. A separate CI job regenerates that fixture with R 4.5.2 and compares the values within tolerance. One printed endpoint differs from the exact first-excluded count under the paper's convention. The method notes give both exact boundaries. [Reference examples and reproduction](method.md#reference-checks).
 
 ## Related tools
 

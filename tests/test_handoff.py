@@ -1,6 +1,4 @@
 import errno
-import hashlib
-import json
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -8,106 +6,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from lotbound import Stratum, audit, handoff
-from lotbound.exchange import certificate_text, read_certificate
-
-
-def sample_certificate():
-    return audit([Stratum("First", 12, 5), Stratum("Second", 25, 9)])
-
-
-def test_decision_binds_exact_certificate_bytes(tmp_path):
-    result = sample_certificate()
-    plain = certificate_text(result)
-    text = "\ufeff" + plain.replace("\n", "\r\n")
-    content = text.encode("utf-8")
-    certificate = tmp_path / "audit.json"
-    certificate.write_bytes(content)
-    decision = tmp_path / "decision.json"
-    decision.write_text(handoff.decision_text(text, 4), encoding="utf-8")
-
-    record = handoff.read_decision_file(decision)
-    assert json.loads(decision.read_bytes()) == {
-        "schema_version": 1,
-        "tolerance_count": 4,
-        "certificate_sha256": hashlib.sha256(content).hexdigest(),
-    }
-    assert record.tolerance_count == 4
-    assert record.certificate_sha256 == hashlib.sha256(content).hexdigest()
-    assert read_certificate(certificate, expected_sha256=record.certificate_sha256) == result
-
-    certificate.write_bytes(plain.encode("utf-8"))
-    with pytest.raises(ValueError, match="SHA-256.*does not match"):
-        read_certificate(certificate, expected_sha256=record.certificate_sha256)
-    assert read_certificate(certificate) == result
-
-
-def test_digest_verification_uses_the_single_parsed_read(tmp_path, monkeypatch):
-    result = sample_certificate()
-    content = certificate_text(result).encode("utf-8")
-    certificate = tmp_path / "audit.json"
-    certificate.write_bytes(content)
-    original_open = type(certificate).open
-    opened = 0
-
-    def open_once(path, *args, **kwargs):
-        nonlocal opened
-        if path == certificate:
-            opened += 1
-            assert opened == 1
-        return original_open(path, *args, **kwargs)
-
-    monkeypatch.setattr(type(certificate), "open", open_once)
-    assert read_certificate(certificate, expected_sha256=hashlib.sha256(content).hexdigest()) == result
-    assert opened == 1
-
-
-def test_expected_certificate_digest_uses_lowercase_sha256(tmp_path):
-    path = tmp_path / "audit.json"
-    path.write_text(certificate_text(sample_certificate()), encoding="utf-8")
-    with pytest.raises(ValueError, match="lowercase hexadecimal"):
-        read_certificate(path, expected_sha256="A" * 64)
-
-
-@pytest.mark.parametrize(
-    "changes",
-    [
-        {"schema_version": True}, {"schema_version": 2}, {"tolerance_count": False},
-        {"tolerance_count": -1}, {"tolerance_count": 1.0}, {"tolerance_count": 1_000_001},
-        {"certificate_sha256": "not a digest"}, {"certificate_sha256": "A" * 64},
-        {"additional": "field"},
-    ],
-)
-def test_decision_rejects_invalid_fields(tmp_path, changes):
-    path = tmp_path / "decision.json"
-    payload = json.loads(handoff.decision_text("certificate", 0))
-    path.write_text(json.dumps({**payload, **changes}), encoding="utf-8")
-    with pytest.raises(ValueError, match="[Dd]ecision record"):
-        handoff.read_decision_file(path)
-
-
-def test_decision_rejects_duplicate_json_keys(tmp_path):
-    path = tmp_path / "decision.json"
-    text = handoff.decision_text("certificate", 0)
-    path.write_text(text.replace("{", '{"tolerance_count": 5,', 1), encoding="utf-8")
-    with pytest.raises(ValueError, match="duplicate JSON key"):
-        handoff.read_decision_file(path)
-
-
-def test_decision_reader_is_bounded_and_bom_tolerant(tmp_path):
-    path = tmp_path / "decision.json"
-    data = handoff.decision_text("certificate", 1_000_000).encode("utf-8-sig")
-    data += b" " * (4096 - len(data))
-    path.write_bytes(data)
-    assert handoff.read_decision_file(path).tolerance_count == 1_000_000
-    path.write_bytes(data + b" ")
-    with pytest.raises(ValueError, match="4,096-byte limit"):
-        handoff.read_decision_file(path)
+from lotbound import handoff
 
 
 def test_publish_prepares_all_files_before_one_sibling_rename(tmp_path, monkeypatch):
     destination = tmp_path / "parent" / "published"
-    outputs = {"certificate.json": "{}\n", "report.html": "<p>Display</p>\n", "decision.json": "{}\n"}
+    outputs = {"certificate.json": "{}\n", "report.html": "<p>Display</p>\n"}
     rename = handoff._rename_new_directory
     calls = []
 
@@ -123,7 +27,7 @@ def test_publish_prepares_all_files_before_one_sibling_rename(tmp_path, monkeypa
 
     monkeypatch.setattr(handoff, "_rename_new_directory", inspect_rename)
     handoff.publish_audit_directory(
-        destination, outputs["certificate.json"], outputs["report.html"], outputs["decision.json"]
+        destination, outputs["certificate.json"], outputs["report.html"]
     )
     assert calls == [destination]
     assert set(destination.parent.iterdir()) == {destination}

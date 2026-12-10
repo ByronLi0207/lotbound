@@ -42,17 +42,17 @@ def test_plan_matches_exhaustive_designs_and_defect_placements(tmp_path, capsys,
         for alpha in (".05", ".2", ".24", ".36", ".8"):
             assert main([
                 "plan", str(source), "--tolerance-count", str(defects - 1),
-                "--alpha", alpha, "--design-out", str(output),
+                "--alpha", alpha, "--design-out", str(output), "--details",
             ]) == 0
             stdout = capsys.readouterr().out
             lines = output.read_text(encoding="utf-8").splitlines()
             samples = tuple(int(row.rsplit(",", 1)[1]) for row in lines[1:])
             minimum = next(size for size, risk in frontier if risk <= Fraction(alpha))
             assert sum(samples) == minimum, (populations, defects, alpha, samples)
-            assert f"Minimum sample: {minimum} |" in stdout
+            assert stdout.startswith(f"Minimum sample: {minimum} of ")
             risk = brute_risk(populations, samples, defects)
             assert risk <= Fraction(alpha)
-            shown_risk = re.search(r"([0-9.]+)%", stdout.splitlines()[2])[1]
+            shown_risk = re.search(r"Maximum miss probability at .*: (?:about )?([0-9.]+)%", stdout)[1]
             assert abs(Fraction(shown_risk) - 100 * risk) <= Fraction(".0000005")
             relation = "equals alpha" if risk == Fraction(alpha) else "below alpha"
             assert f"({relation})." in stdout
@@ -61,7 +61,7 @@ def test_plan_matches_exhaustive_designs_and_defect_placements(tmp_path, capsys,
 def test_plan_handles_full_lot_tolerance(tmp_path, capsys):
     source = tmp_path / "populations.csv"
     source.write_text("stratum,population\nReserve,5\n", encoding="utf-8")
-    assert main(["plan", str(source), "--tolerance-count", "5"]) == 0
+    assert main(["plan", str(source), "--tolerance-count", "5", "--details"]) == 0
     stdout = capsys.readouterr().out
     assert "Minimum sample: 0" in stdout
     assert "No unacceptable total exists" in stdout
@@ -94,7 +94,7 @@ def test_plan_exports_a_reusable_design_and_protects_input(tmp_path, capsys):
     capsys.readouterr()
     assert design.read_text(encoding="utf-8").startswith('stratum,population,sample\n"Dock, west",8,')
     assert main(["assess", str(design), "--tolerance-count", "3"]) == 0
-    assert "supports tolerance" in capsys.readouterr().out
+    assert "Zero findings would support the exception limit." in capsys.readouterr().out
     with pytest.raises(SystemExit) as error:
         main([*args, str(source)])
     assert error.value.code == 2

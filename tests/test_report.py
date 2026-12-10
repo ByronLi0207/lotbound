@@ -59,7 +59,8 @@ class ReportTests(unittest.TestCase):
         self.assertIn("40%", html)
         self.assertIn("30%", html)
         self.assertIn("95%", html)
-        self.assertIn("Exact upper bounds after zero findings in each sampling plan", html)
+        self.assertIn("<h1>Zero exceptions found in both plans</h1>", html)
+        self.assertIn("Both plans cover the same lot.", html)
         self.assertIn("Primary sample allocation", html)
         self.assertIn("Comparison sample allocation", html)
         self.assertIn('<caption class="plan-caption">Primary</caption>', html)
@@ -94,6 +95,7 @@ class ReportTests(unittest.TestCase):
 
         self.assertIn(["Unsampled", "5", "0", "5"], report.rows)
         self.assertIn("100%", html)
+        self.assertIn("<h1>Zero exceptions found</h1>", html)
         self.assertNotIn("Comparison sample allocation", html)
         self.assertIn("Full population is within the bound", html)
 
@@ -103,10 +105,7 @@ class ReportTests(unittest.TestCase):
         html = render_report(result)
 
         self.assertIn("99.9999999999% nominal confidence", html)
-        self.assertRegex(
-            html, r'99\.9999999999% nominal confidence</p>\s*'
-            r'<p class="confidence-note">Coverage is at least this level across repeated samples',
-        )
+        self.assertIn("Coverage is at least 99.9999999999% across repeated samples", html)
         self.assertRegex(
             html, r'Maximum miss probability</strong>\s+<span class="edge-threshold">Risk threshold '
             r'<strong>0\.0000000001%</strong>',
@@ -125,11 +124,28 @@ class ReportTests(unittest.TestCase):
         self.assertIn("equals alpha", html)
 
     def test_explains_maximum_miss_probability_and_hypothetical_placement(self):
-        result = audit([Stratum("North", 10, 4)])
+        result = audit([
+            Stratum("Receiving", 4000, 120), Stratum("Reserve", 3000, 60),
+            Stratum("Pick faces", 2000, 18), Stratum("Returns", 1000, 2),
+        ])
 
-        html = render_report(result)
+        html = render_report(result, tolerance=200)
         report = ReportHTML(html)
 
+        self.assertIn("<h1>Insufficient evidence for the exception limit</h1>", html)
+        self.assertIn("Preset limit of 200 exceptions (2% of the lot).", html)
+        placement = (
+            "One worst-case placement puts 776 exceptions in <bdi>Returns</bdi>, "
+            "where 2 of 1,000 units were inspected."
+        )
+        self.assertIn(placement, html)
+        self.assertRegex(
+            html, r'<details class="bound-details">\s*<summary>Boundary probabilities</summary>',
+        )
+        self.assertLess(html.index("<h1>"), html.index("Preset limit of 200"))
+        self.assertLess(html.index("Preset limit of 200"), html.index('class="big-number">776'))
+        self.assertLess(html.index('class="big-number">776'), html.index(placement))
+        self.assertLess(html.index(placement), html.index("Maximum miss probability"))
         self.assertIn('id="observed-risk-heading">Maximum miss probability</strong>', html)
         self.assertIn(("aria-labelledby", "observed-risk-heading"), report.attributes)
         self.assertIn("chance of finding zero exceptions", " ".join(html.split()))
@@ -145,7 +161,7 @@ class ReportTests(unittest.TestCase):
         self.assertIn("complete sampling frame", text)
         self.assertIn("mutually exclusive strata", text)
         self.assertIn("Confirm the sampling design and classification accuracy separately", text)
-        self.assertIn("Coverage is at least this level across repeated samples", text)
+        self.assertIn("Coverage is at least 95% across repeated samples", text)
         self.assertIn("full-lot bound after any finding", text)
 
     def test_only_synthetic_comparison_is_labeled_synthetic(self):
@@ -157,14 +173,14 @@ class ReportTests(unittest.TestCase):
         self.assertIn("Synthetic warehouse data", html)
         self.assertIn("Uneven sample allocation", html)
         self.assertIn("Proportional sample allocation", html)
-        self.assertIn("Uneven coverage ", html)
-        self.assertIn("Proportional coverage ", html)
+        self.assertIn("Uneven sampling fraction ", html)
+        self.assertIn("Proportional sampling fraction ", html)
         self.assertIn('<caption class="plan-caption">Uneven</caption>', html)
         self.assertIn('<caption class="plan-caption">Proportional</caption>', html)
-        self.assertIn("Exact upper bounds after zero findings in each sampling plan", html)
+        self.assertIn("<h1>Zero exceptions found in both plans</h1>", html)
         self.assertNotIn("Synthetic warehouse data", render_report(primary, comparison=comparison))
 
-    def test_provided_labels_are_escaped_and_coverage_bars_have_visible_keys(self):
+    def test_provided_labels_are_escaped_and_sampling_bars_have_visible_keys(self):
         lot = [Stratum("One", 10, 3)]
         primary = audit(lot)
         comparison = audit([Stratum("One", 10, 4)])
@@ -213,7 +229,7 @@ class ReportTests(unittest.TestCase):
                 self.assertIn(f"<h2>{identity} sample allocation</h2>", html)
                 self.assertIn(f'<caption class="plan-caption">{identity}</caption>', html)
                 self.assertIn(f"<dt>{identity}</dt>", html)
-                self.assertIn(f'<span class="sr-only">{identity} coverage </span>', html)
+                self.assertIn(f'<span class="sr-only">{identity} sampling fraction </span>', html)
 
     def test_renders_optional_tolerance_decision_and_reproducible_reference(self):
         primary = audit([Stratum("North", 5, 4), Stratum("South", 5, 1)])
@@ -227,6 +243,7 @@ class ReportTests(unittest.TestCase):
         self.assertIn("30% exception tolerance", html)
         self.assertIn("<dt>Uneven</dt><dd>Insufficient evidence</dd>", html)
         self.assertIn("<dt>Proportional</dt><dd>Supports tolerance</dd>", html)
+        self.assertLess(html.index("Supports tolerance"), html.index("Maximum miss probability"))
         self.assertIn("Simple random sample reference", html)
         self.assertIn("3 exceptions", html)
         self.assertIn("Whole lot,10,5,0", html)
@@ -235,7 +252,7 @@ class ReportTests(unittest.TestCase):
         self.assertNotIn("exception tolerance", plain)
         self.assertNotIn("Simple random sample reference", plain)
 
-    def test_cli_report_distinguishes_sparse_coverage_and_chart_scale(self):
+    def test_cli_report_distinguishes_sparse_sampling_and_chart_scale(self):
         from lotbound.cli import main
 
         with TemporaryDirectory() as temporary:
@@ -273,7 +290,7 @@ class ReportTests(unittest.TestCase):
 
         self.assertIn(">20,036</strong>", html)
         self.assertIn(">2.0036% of population</span>", html)
-        self.assertIn("2% exception tolerance", html)
+        self.assertIn("Preset limit of 20,000 exceptions (2% of the lot).", html)
         self.assertIn("Insufficient evidence", html)
 
     def test_reports_an_approximation_only_when_a_displayed_rate_is_rounded(self):

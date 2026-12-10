@@ -1,3 +1,1 @@
 *.sh text eol=lf
-assets/warehouse-report.html text eol=lf
-assets/warehouse-*.json text eol=lf

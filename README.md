@@ -1,127 +1,117 @@
 # lotbound
 
-lotbound gives the exact upper confidence bound for a stratified random inspection with zero findings. It allows exceptions to be concentrated in strata where few units were inspected.
+lotbound helps warehouse and quality teams decide how many units to inspect in each group. If no exceptions are found, it calculates an upper bound for how many could still be in the lot and checks it against a preset limit.
 
 ## Install
 
-With Git and Python 3.9 or newer, run:
+Use Python 3.9 or newer. The package has no runtime dependencies.
 
 ```sh
-python3 -m venv .venv
-. .venv/bin/activate
 pip install git+https://github.com/ByronLi0207/lotbound
 ```
 
-The package has no runtime dependencies. Python 3.11 or newer speeds up large exact-risk calculations.
-
-## Use
-
-Save the inspection as `plan.csv`, one row per stratum:
-
-```csv
-stratum,population,sample,exceptions
-Receiving,4000,120,0
-Reserve,3000,60,0
-Pick faces,2000,18,0
-Returns,1000,2,0
-```
-
-```sh
-lotbound audit plan.csv --tolerance-count 200
-```
-
-```text
-Population: 10,000 | Inspected: 200 | Observed exceptions: 0
-Upper bound: 776 (7.76%) at 95% nominal confidence
-At upper bound: worst-case miss probability about 5.0002%, above alpha.
-First excluded total: 777 (worst-case miss probability about 4.955556%, below alpha)
-Across repeated samples under the design, coverage is at least 95% when any finding gives the full-lot bound.
-Tolerance decision: insufficient evidence (upper bound 776 > 200).
-```
-
-The worst-case placement puts all 776 exceptions in Returns, where only 2 of 1,000 units were inspected. A proportional allocation of the same 200 inspections gives an upper bound of 147.
-
-| Option | Meaning | Default |
-| --- | --- | --- |
-| `--alpha` | miss-probability threshold for excluding a total | 0.05 |
-| `--tolerance-count` | largest acceptable number of exceptions in the lot | none |
-| `--report FILE` | write an HTML report | |
-| `--json` | print the result as JSON | |
-
-`lotbound demo` runs the bundled comparison and writes `build/report.html`, `build/uneven.json`, and `build/balanced.json`.
-
-![Report comparing an uneven and a proportional allocation of 200 inspections over four strata. The upper bounds are 776 and 147.](assets/warehouse-report.png)
-
-To compare CSV files directly, clone the repository for the remaining examples and run the installed command from its root:
+The walkthrough below uses the sample files in the repository. Run it from a clone:
 
 ```sh
 git clone https://github.com/ByronLi0207/lotbound.git
 cd lotbound
-lotbound compare src/lotbound/data/warehouse-uneven.csv src/lotbound/data/warehouse-balanced.csv --report report.html
 ```
 
-### Before the inspection
+## Warehouse walkthrough
 
-`assess` checks a planned design: if the inspection finds nothing, will that be enough? The design file has the columns `stratum,population,sample`.
+This synthetic lot has 10,000 units across four groups. Before inspection, set a limit of 200 exceptions and use the default 5% risk threshold. Extract the group populations from the sample warehouse file and find the smallest sample.
 
 ```sh
-lotbound assess examples/design.csv --tolerance-count 4
+mkdir -p build/warehouse
+cut -d, -f1,2 examples/warehouse-balanced.csv > build/warehouse/populations.csv
+lotbound plan build/warehouse/populations.csv --tolerance-count 200 \
+  --design-out build/warehouse/design.csv
 ```
 
 ```text
-Population: 10 | Planned sample: 5 | Tolerance: 4
-Risk threshold (alpha): 5% (exactly 1/20).
-First unacceptable count: 5.
-Maximum miss probability: 4% (below alpha).
-Worst-case placement at this count:
-  Front: 1
-  Back: 4
-If the inspection finds zero exceptions: supports tolerance.
-```
-
-### Find the minimum sample
-
-`plan` finds the smallest sample that would support the tolerance if the inspection finds zero exceptions. The input has `stratum,population` columns.
-
-```sh
-lotbound plan examples/warehouse-populations.csv --tolerance-count 160 --design-out design.csv
-```
-
-```text
-Population: 8,000 | Minimum sample: 147 | Tolerance: 160
-Risk threshold (alpha): 5% (exactly 1/20).
-Maximum miss probability at 161 exceptions: about 4.942794% (below alpha).
+Minimum sample: 147 of 10,000 units for a limit of 200 exceptions.
 Sample by stratum:
-  Receiving: 84
-  Reserve: 40
-  Pick faces: 18
-  Returns: 5
-If the inspection finds zero exceptions: supports tolerance.
+  Receiving: 59
+  Reserve: 44
+  Pick faces: 29
+  Returns: 15
+Review the planned sample counts in build/warehouse/design.csv.
 ```
 
-The optional `--design-out` CSV can be used with `assess` or `audit --design`.
+Check the design before drawing the sample.
 
-## Assumptions
+```sh
+lotbound assess build/warehouse/design.csv --tolerance-count 200
+```
 
-- Each stratum is sampled by simple random sampling without replacement, independently of the others, from a complete list of its units.
-- An inspected unit is classified correctly.
-- `audit` and `compare` require zero in the `exceptions` column. Use a different method for inspections with findings.
-- Use a UTF-8 CSV up to 128 KiB. Headers are case-insensitive. Quote comma-grouped counts, such as `"1,200"`. Keep unsampled strata with `sample` set to zero. The lot can have 1 to 128 strata and up to 1,000,000 units.
+```text
+Zero findings would support the exception limit.
+Population: 10,000 | Planned sample: 147 | Tolerance: 200
+Review the planned sample counts in build/warehouse/design.csv.
+```
 
-## More
+For this example, simulate zero findings by adding an `exceptions` column. For a real inspection, enter the counts from the inspection record.
 
-- [docs/guide.md](docs/guide.md): exporting result files, checking them later, unsampled strata.
-- [docs/python-api.md](docs/python-api.md): the same calculations from Python.
-- [docs/method.md](docs/method.md): how the bound is computed and how it was checked against R.
+```sh
+awk '{print $0 (NR == 1 ? ",exceptions" : ",0")}' build/warehouse/design.csv > build/warehouse/observations.csv
+lotbound audit build/warehouse/observations.csv --design build/warehouse/design.csv \
+  --tolerance-count 200 --report build/warehouse/report.html \
+  --certificate build/warehouse/certificate.json
+```
+
+```text
+Zero findings support the exception limit.
+Upper bound: 200 (2%) at 95% nominal confidence | Limit: 200
+Inspected: 147 of 10,000 units
+One worst-case placement puts 67 exceptions in Reserve, where 44 of 3,000 units were inspected.
+Open build/warehouse/report.html.
+```
+
+```sh
+lotbound verify build/warehouse/certificate.json --plan build/warehouse/observations.csv --tolerance-count 200
+```
+
+```text
+Verified result. Zero findings support the exception limit.
+Upper bound: 200 | Limit: 200
+Inspection counts match build/warehouse/observations.csv.
+```
+
+A different allocation of 200 inspections on the same lot leaves Returns under-sampled.
+
+```sh
+lotbound audit src/lotbound/data/warehouse-uneven.csv --tolerance-count 200 --report build/warehouse/uneven.html
+```
+
+```text
+Zero findings provide insufficient evidence for the exception limit.
+Upper bound: 776 (7.76%) at 95% nominal confidence | Limit: 200
+Inspected: 200 of 10,000 units
+One worst-case placement puts 776 exceptions in Returns, where 2 of 1,000 units were inspected.
+Open build/warehouse/uneven.html.
+```
+
+![Warehouse report comparing two allocations of 200 inspections. The upper bounds are 776 and 147.](assets/warehouse-report.png)
+
+## Options and limits
+
+- Set `--tolerance-count` and `--alpha` before inspecting. The default alpha is 0.05.
+- Use `--report FILE` for an offline HTML report and `--details` to see the risk calculations in the terminal.
+- Use `--json` for summary fields from `assess`, `audit`, `compare`, and `verify`.
+- A completed zero-finding audit exits 0 even if the evidence is insufficient. An audit with valid positive findings exits 1 and directs you to your inspection procedure without writing result files. Invalid input exits 2.
+- Sample randomly without replacement within each group and independently across groups. Classify each sampled unit correctly.
+- Use a UTF-8 CSV up to 128 KiB. Keep unsampled groups with `sample` set to zero. Include 1 to 128 groups and up to 1,000,000 units in the lot.
+
+See the [guide](docs/guide.md) for report exports and the bundled comparison, the [Python API](docs/python-api.md) for library use, and the [method notes](docs/method.md) for the derivation and independent R checks.
 
 ## Tests
 
-In a fresh shell at the repository root, with [uv](https://docs.astral.sh/uv/) installed:
+From the repository root with uv installed, run:
 
 ```sh
 bash scripts/ci.sh
 ```
 
-This runs the test suite, checks the demo and inspection files, and tests the built distributions.
+The script runs the Python tests and checks the installed wheel and source distribution.
 
 Developed with AI coding assistants under the author's direction.

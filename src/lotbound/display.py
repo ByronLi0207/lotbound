@@ -1,6 +1,17 @@
 """Format exact risks and confidence levels for terminal and HTML reports."""
 
 from fractions import Fraction
+from typing import Optional
+
+from .core import AuditResult, Stratum
+
+
+def largest_exception_allocation(result: AuditResult) -> Optional[tuple[Stratum, int]]:
+    """Return the largest nonzero stratum allocation in the upper-bound witness."""
+    allocation = max(
+        zip(result.strata, result.upper.defects), key=lambda row: row[1], default=None,
+    )
+    return allocation if allocation is not None and allocation[1] else None
 
 
 def _percent_label(scaled: int, places: int) -> str:
