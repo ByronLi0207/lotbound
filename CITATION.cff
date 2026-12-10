@@ -1,9 +1,0 @@
-cff-version: 1.2.0
-message: "If you use LotBound, please cite this software."
-type: software
-title: LotBound
-version: 0.3.0
-authors:
-  - name: "ByronLi0207"
-license: MIT
-repository-code: "https://github.com/ByronLi0207/lotbound"

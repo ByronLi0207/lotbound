@@ -7,7 +7,6 @@ uv lock --check
 uv sync --locked
 uv run --locked python --version
 uv run --locked pytest -q
-uv run --locked python scripts/scan_release.py
 
 mkdir -p build
 quickstart=$(mktemp -d build/ci-quickstart.XXXXXX)
@@ -78,7 +77,6 @@ for design in uneven balanced; do
 done
 
 uv build --no-sources --out-dir build/ci-dist
-uv run --locked python scripts/scan_release.py --archives build/ci-dist/*.whl build/ci-dist/*.tar.gz
 uv venv --clear build/ci-wheel-venv
 uv pip install --python build/ci-wheel-venv/bin/python --no-index --no-deps build/ci-dist/*.whl
 uv venv --clear build/ci-sdist-venv

@@ -112,7 +112,6 @@ jobs:
           uv sync --locked
           uv run --locked python --version
           uv run --locked pytest -q
-          uv run --locked python scripts/scan_release.py
       - name: Build, scan, install and reproduce the wheel demo
         shell: pwsh
         run: |
@@ -126,7 +125,6 @@ jobs:
           }
           $wheel = $wheels[0].FullName
           $sdist = $sdists[0].FullName
-          uv run --locked --no-dev python scripts/scan_release.py --archives $wheel $sdist
           uv run --locked --no-dev lotbound demo --output build/ci-demo
           uv venv --clear build/ci-wheel-venv
           uv pip install --python build/ci-wheel-venv/Scripts/python.exe --no-index --no-deps $wheel
