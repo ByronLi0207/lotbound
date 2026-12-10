@@ -77,9 +77,10 @@ def test_reading_file_preserves_csv_normalization(tmp_path):
     assert read_plan_file(path) == (Stratum("North, loading", 10, 2), Stratum("Staging", 25, 0))
 
 
-def test_observations_reject_decimal_comma_as_sample_count(tmp_path):
+@pytest.mark.parametrize("count", ["0,200", "0,125", "01,250", "1,25", "12,34,567", "1,2500"])
+def test_observations_reject_malformed_thousands_groups(tmp_path, count):
     path = tmp_path / "dec.csv"
-    path.write_text(HEADER + 'Dock,10000,"0,200",0\n', encoding="utf-8")
+    path.write_text(HEADER + f'Dock,20000,"{count}",0\n', encoding="utf-8")
 
     with pytest.raises(ValueError) as error:
         read_observations_file(path)
@@ -88,6 +89,44 @@ def test_observations_reject_decimal_comma_as_sample_count(tmp_path):
     assert f"{path}: CSV line 2, column 3 ('sample')" in message
     assert "integer" in message
     assert "Use digits without commas" in message
+    assert '"1,250"' in message
+
+
+@pytest.mark.parametrize(
+    ("count", "expected"),
+    [("1,250", 1_250), ("12,480", 12_480), ("+1,250", 1_250), ("1,250.00", 1_250), ("500.0", 500)],
+)
+def test_observations_read_exported_counts_exactly(tmp_path, count, expected):
+    path = tmp_path / "grouped.csv"
+    path.write_text(HEADER + f'Dock,20000,"{count}",0\n', encoding="utf-8")
+
+    assert read_observations_file(path) == ((Stratum("Dock", 20_000, expected),), 0)
+
+
+@pytest.mark.parametrize("fraction", ["5", "0000000000000001"])
+def test_observations_reject_fractional_count_without_rounding(tmp_path, fraction):
+    path = tmp_path / "fractional.csv"
+    path.write_text(HEADER + f'Dock,20000,"1,250.{fraction}",0\n', encoding="utf-8")
+
+    with pytest.raises(ValueError) as error:
+        read_observations_file(path)
+
+    message = str(error.value)
+    assert f"{path}: CSV line 2, column 3 ('sample')" in message
+    assert f"1250.{fraction}" in message
+    assert "whole" in message
+
+
+def test_observations_reject_negative_grouped_exceptions_before_summing(tmp_path):
+    path = tmp_path / "negative.csv"
+    path.write_text(HEADER + 'Dock,5000,1500,"1,250"\nReserve,5000,1500,"-1,250"\n', encoding="utf-8")
+
+    with pytest.raises(ValueError) as error:
+        read_observations_file(path)
+
+    message = str(error.value)
+    assert f"{path}: CSV line 3, column 4 ('exceptions')" in message
+    assert "nonnegative" in message
 
 
 def test_design_can_read_a_bom_and_quoted_fields_from_a_text_stream():
@@ -125,7 +164,7 @@ def test_spreadsheet_export_keeps_only_the_named_inspection_columns(tmp_path, re
     [
         ("Returns,12000,,0\n", "3 ('sample')", "missing field"),
         ("Returns,12000,500\n", "4 ('exceptions')", "missing field"),
-        ("Returns,12000,500.0,0\n", "3 ('sample')", "nonnegative integer"),
+        ("Returns,12000,500.5,0\n", "3 ('sample')", "nonnegative integer"),
         ("Returns,12000,13000,0\n", "3 ('sample')", "between zero and its population"),
         ("Returns,12000,500,1\n", "4 ('exceptions')", "zero exceptions"),
         ("Returns,12,000,500,0\n", "5", 'double quotes'),

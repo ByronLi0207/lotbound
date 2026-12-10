@@ -25,7 +25,7 @@ from .core import (
 _POPULATION_HEADER = ["stratum", "population"]
 _DESIGN_HEADER = [*_POPULATION_HEADER, "sample"]
 _PLAN_HEADER = [*_DESIGN_HEADER, "exceptions"]
-_CSV_COUNT = re.compile(r"[0-9]{1,7}|[1-9][0-9]{0,2}(?:,[0-9]{3}){1,2}")
+_CSV_COUNT = re.compile(r"[+-]?(?:[0-9]{1,7}|[1-9][0-9]{0,2}(?:,[0-9]{3}){1,2})(?:\.[0-9]+)?")
 _CSV_BYTES = 128 * 1024
 _CERTIFICATE_BYTES = 2 * 1024 * 1024
 _INVALID_UTF8 = re.compile(r"[\udc80-\udcff]")
@@ -282,14 +282,24 @@ def _read_strata_csv(
                 for name in required[1:]:
                     count = values[name]
                     index = columns[name]
+                    kind = "positive" if name == "population" else "nonnegative"
+                    expected = f"CSV line {line}, column {index + 1} ({name!r}): expected a {kind} integer."
                     if _CSV_COUNT.fullmatch(count) is None:
-                        kind = "positive" if name == "population" else "nonnegative"
                         raise ValueError(
-                            f"CSV line {line}, column {index + 1} ({name!r}): "
-                            f"expected a {kind} integer. "
-                            'Use digits without commas, or quote a whole count with thousands separators like "1,250".'
+                            f'{expected} Use digits without commas, or quote a grouped count like "1,250". '
+                            "Start with one to three digits and no leading zero. "
+                            "Use exactly three digits in each later group."
                         )
-                    counts[name] = int(count.replace(",", ""))
+                    number = count.replace(",", "")
+                    whole, _, fraction = number.partition(".")
+                    if fraction.rstrip("0"):
+                        raise ValueError(f"{expected} {number!r} has a nonzero fractional part. "
+                                         "Enter the recorded whole count.")
+                    integer = int(whole)
+                    if integer < 0:
+                        fix = "a count above zero" if name == "population" else "a count of zero or more"
+                        raise ValueError(f"{expected} Enter {fix}.")
+                    counts[name] = integer
                 findings = counts.get("exceptions", 0)
                 if findings:
                     location = f"CSV line {line}, column {columns['exceptions'] + 1} ('exceptions')"

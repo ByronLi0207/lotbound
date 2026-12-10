@@ -71,7 +71,7 @@ def test_audit_binds_certificate_to_the_csv_when_requested(tmp_path, capsys):
     [
         ("One,5,2,3\n", HEADER, "exception count cannot exceed"),
         ("One,5,2\n", HEADER, "column 4 ('exceptions'): missing field"),
-        ("One,5,2.0,0\n", HEADER, "integer"),
+        ("One,5,2.5,0\n", HEADER, "integer"),
         ('"One,5,2,0\n', HEADER, "CSV"),
         ("One,5,2,0\n", "name,population,sample,exceptions\n", "header"),
         ("One,5,6,0\n", HEADER, "sample"),

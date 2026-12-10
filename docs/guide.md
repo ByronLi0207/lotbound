@@ -206,7 +206,7 @@ The quickstart supports a limit of four exceptions at 5% risk, with an upper bou
 lotbound audit examples/plan.csv --design examples/design.csv --alpha 0.01 --tolerance-count 4
 ```
 
-Prepare a UTF-8 CSV up to 128 KiB with one row per stratum. Use `stratum,population` for `plan`, `stratum,population,sample` for `assess`, and `stratum,population,sample,exceptions` for `audit` and `compare`. Each required field needs a value. Headers can be reordered and are matched without regard to case or surrounding whitespace. With `audit --design`, an optional `lot_id` column must contain one consistent ID on every row. If both files include it, their IDs must match. Other extra named columns are ignored. Remove `exceptions` from design files for `assess`. Use whole counts. Quote counts with comma thousands separators, such as `"1,200"`.
+Prepare a UTF-8 CSV up to 128 KiB with one row per stratum. Use `stratum,population` for `plan`, `stratum,population,sample` for `assess`, and `stratum,population,sample,exceptions` for `audit` and `compare`. Each required field needs a value. Headers can be reordered and are matched without regard to case or surrounding whitespace. With `audit --design`, an optional `lot_id` column must contain one consistent ID on every row. If both files include it, their IDs must match. Other extra named columns are ignored. Remove `exceptions` from design files for `assess`. Use whole counts. In quoted numbers such as `"1,200.00"`, commas mark thousands and a period marks the decimal point.
 
 LotBound trims leading and trailing whitespace from stratum names before checking uniqueness. Enter zero in the `exceptions` column after a zero-finding inspection. Set `sample` to zero for an unsampled stratum and include it in the population.
 
