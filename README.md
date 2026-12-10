@@ -123,3 +123,5 @@ bash scripts/ci.sh
 ```
 
 This runs the test suite, checks the demo and inspection files, and tests the built distributions.
+
+Developed with AI coding assistants under the author's direction.
