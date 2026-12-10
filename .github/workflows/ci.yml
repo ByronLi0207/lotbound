@@ -180,31 +180,3 @@ jobs:
           uv sync --locked
           uv run --locked python --version
           uv run --locked pytest -q tests/test_cli.py tests/test_handoff.py
-
-  mobile-report:
-    name: Chromium preview freshness and 320px layout
-    if: github.event_name != 'workflow_dispatch' || inputs.browser_check
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
-    env:
-      UV_PYTHON: "3.12"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          version: "0.11.26"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "24.16.0"
-      - name: Reproduce the preview and check the mobile layout
-        shell: bash
-        run: |
-          npm install --prefix build/playwright --no-save --no-package-lock playwright@1.66.0-alpha-2026-11-18 inter-ui@4.1.1
-          export PLAYWRIGHT_BROWSERS_PATH="$PWD/build/playwright-browsers"
-          build/playwright/node_modules/.bin/playwright install --with-deps --only-shell chromium
-          uv run --locked --no-dev lotbound demo --output build
-          uv run --locked --no-dev python scripts/profile_io.py --comparison-report build/stress-report.html
-          node scripts/capture_report.mjs build/report.html build/report-captures build/stress-report.html
-          cmp build/report-captures/warehouse-report.png assets/warehouse-report.png

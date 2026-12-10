@@ -1,6 +1,6 @@
 include assets/warehouse-report.html assets/warehouse-report.png
 include assets/warehouse-uneven.json assets/warehouse-balanced.json
-include scripts/benchmark.py scripts/capture_report.mjs scripts/profile_io.py scripts/reference.R scripts/verify_r_reference.R
+include scripts/benchmark.py scripts/profile_io.py scripts/reference.R scripts/verify_r_reference.R
 recursive-include docs *.md *.txt
 recursive-include examples *.csv *.md
 recursive-include tests *.py *.csv
