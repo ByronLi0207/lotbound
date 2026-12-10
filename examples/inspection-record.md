@@ -22,4 +22,4 @@ This synthetic record accompanies the small LotBound quickstart.
 | Front | F04, F01, F05, F02 | 4 | 0 |
 | Back | B03 | 1 | 0 |
 
-The results were recorded at 2026-10-20 09:30 UTC. The quickstart uses these counts in the [zero-finding CSV](plan.csv). Keep the preset and observed records with the exported certificate, report, and decision summary.
+The results were recorded at 2026-10-20 09:30 UTC. The quickstart uses these counts in the [zero-finding CSV](plan.csv). Keep the preset and observed records with `certificate.json` and `report.html`.

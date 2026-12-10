@@ -302,7 +302,7 @@ def _audit_table(label: Optional[str], rows: list[tuple[str, int, int, int]]) ->
             {caption}
             <thead>
               <tr><th class="stratum-header" scope="col">Stratum</th><th scope="col">Units</th>
-                <th scope="col">Inspected</th><th scope="col">At bound</th></tr>
+                <th scope="col">Inspected</th><th scope="col">Hypothetical exceptions at the bound</th></tr>
             </thead>
             <tbody>{body_rows}</tbody>
             <tfoot>
@@ -502,7 +502,7 @@ def render_report(
       <section class="module" aria-labelledby="detail-heading">
         <h2 id="detail-heading">Audit detail</h2>
         <div class="audit-tables">{tables}</div>
-        <p class="fine-print" id="table-note">At bound shows a hypothetical placement of exceptions
+        <p class="fine-print" id="table-note">These counts show a hypothetical placement
           that yields the maximum miss probability. CSV row order can determine which tied placement
           is shown. All tied placements give the same bound and miss probability.</p>
       </section>

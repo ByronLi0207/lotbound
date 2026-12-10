@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import errno
 import json
 import os
 import re
@@ -11,8 +12,9 @@ from importlib.resources import files
 from io import StringIO
 from itertools import combinations
 from pathlib import Path
+from shutil import copyfileobj
 from tempfile import TemporaryDirectory
-from typing import Iterable, Optional, Sequence
+from typing import Callable, Iterable, Optional, Sequence
 
 from .core import (
     DEFAULT_ALPHA, AssessmentResult, AuditResult, Stratum, assess, audit,
@@ -103,7 +105,8 @@ def _open_private(path: str, flags: int) -> int:
 
 
 def _write_outputs(
-    outputs: Sequence[tuple[Path, str]], *, protected: Sequence[Path] = ()
+    outputs: Sequence[tuple[Path, str]], *, protected: Sequence[Path] = (),
+    publish: Optional[Callable[[Path, Path], None]] = None,
 ) -> None:
     paths = [path for path, _ in outputs]
     _check_output_paths(paths, protected)
@@ -134,9 +137,10 @@ def _write_outputs(
             staged.append((path, temporary))
 
         _check_output_paths(paths, protected)
+        publish = os.replace if publish is None else publish
         for path, temporary in staged:
             try:
-                os.replace(temporary, path)
+                publish(temporary, path)
             except OSError as error:
                 detail = error.strerror or str(error)
                 completed = f" Already written: {', '.join(map(str, written))}." if written else ""
@@ -316,10 +320,33 @@ def _workflow_csv(header: Sequence[str], rows: Iterable[Sequence[object]]) -> st
     return output.getvalue()
 
 
+def _publish_checklist(staged: Path, path: Path) -> None:
+    try:
+        try:
+            os.link(staged, path)
+            return
+        except OSError as error:
+            if error.errno not in {errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM, errno.EINVAL}:
+                raise
+
+        # Filesystems without hard links still support exclusive creation.
+        with staged.open("rb") as source:
+            destination = open(path, "xb", opener=_open_private)
+            try:
+                with destination:
+                    copyfileobj(source, destination)
+            except OSError:
+                path.unlink(missing_ok=True)
+                raise
+    except FileExistsError as error:
+        raise ValueError(f"Checklist already exists: {path}. Choose a new --output path.") from error
+
+
 def _draw_file(args: argparse.Namespace) -> None:
     lot, population, counts, units = draw_checklist(args.frame, args.design, args.seed)
     _write_outputs(
-        [(args.output, _workflow_csv(UNIT_COLUMNS, units))], protected=(args.frame, args.design)
+        [(args.output, _workflow_csv(UNIT_COLUMNS, units))], protected=(args.frame, args.design),
+        publish=_publish_checklist,
     )
     sample = sum(count for _, count in counts)
     print(f"Checklist ready for lot {lot}: {sample:,} of {population:,} units.")
@@ -567,19 +594,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     draw.add_argument("frame", type=Path, help="full lot CSV with lot_id, stratum and unit_id")
     draw.add_argument("design", type=Path, help="design CSV from plan --design-out")
     draw.add_argument("--seed", type=int, required=True, help="integer seed for a repeatable draw")
-    draw.add_argument("--output", type=Path, required=True, help="write the sampled units to this CSV")
+    draw.add_argument("--output", type=Path, required=True, help="write the sampled units to a new CSV")
     draw.add_argument("--details", action="store_true", help="show the seed, generator and per-stratum counts")
     draw.set_defaults(handler=_draw_file)
     tally = commands.add_parser("tally", help="Match inspection results to a checklist and summarize them.")
     tally.add_argument("checklist", type=Path, help="checklist CSV from draw")
-    tally.add_argument("results", type=Path, help="results CSV with unit_id and result")
+    tally.add_argument("results", type=Path, help="results CSV with unit_id, result and optional lot_id")
     tally.add_argument("--design", type=Path, required=True, help="same design CSV used with draw")
     tally.add_argument("--output", type=Path, required=True, help="write the observations CSV for audit")
     tally.add_argument("--details", action="store_true", help="show per-stratum counts")
     tally.set_defaults(handler=_tally_file)
     run = commands.add_parser("audit", help="Review inspection observations and compute a bound after zero findings.")
-    run.add_argument("plan", type=Path)
-    run.add_argument("--design", type=Path, help="check the observed plan against this preset design CSV")
+    run.add_argument("plan", metavar="observations", type=Path,
+                     help=f"inspection CSV with {','.join(OBSERVATION_COLUMNS)}")
+    run.add_argument("--design", type=Path, help="check the observations against this preset design CSV")
     run.add_argument("--alpha", type=_decimal_alpha, default=DEFAULT_ALPHA,
                      help="risk threshold as an exact decimal (default: 0.05)")
     run.add_argument("--certificate", type=Path, help="write a JSON certificate with any preset tolerance")

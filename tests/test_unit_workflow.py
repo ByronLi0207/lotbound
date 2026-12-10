@@ -130,12 +130,12 @@ def test_dirty_csv_exports_preserve_ids_and_roll_up_findings(tmp_path, capsys):
     results = tmp_path / "results.csv"
     with results.open("w", encoding="utf-8-sig", newline="") as destination:
         writer = csv.writer(destination)
-        writer.writerow([" RESULT ", " UNIT_ID ", "Inspector note"])
+        writer.writerow([" RESULT ", " UNIT_ID ", "Inspector note", " LoT_ID "])
         writer.writerow([])
         for row in reversed(selected):
             unit = row["unit_id"]
             result = " EXCEPTION " if unit == "0002" else " OK "
-            writer.writerow([result, " " + unit + " ", "Visual inspection"])
+            writer.writerow([result, " " + unit + " ", "Visual inspection", " L-042 "])
     observations = tmp_path / "observations.csv"
     assert tally(checklist, results, design, observations, "--details") == 0
     assert "procedure" in capsys.readouterr().out.splitlines()[0].lower()
@@ -169,6 +169,25 @@ def test_draw_is_reproducible_when_exports_are_reordered_and_seed_matters(tmp_pa
     _, original = csv_records(first)
     _, changed = csv_records(different)
     assert {row["unit_id"] for row in original} != {row["unit_id"] for row in changed}
+
+
+def test_draw_refuses_to_overwrite_an_existing_checklist(tmp_path, capsys):
+    frame = write_csv(
+        tmp_path, "frame.csv", "lot_id,stratum,unit_id\nL-042,Receiving,R-001\nL-042,Receiving,R-002\n",
+    )
+    design = write_csv(tmp_path, "design.csv", "stratum,population,sample\nReceiving,2,1\n")
+    checklist = tmp_path / "checklist.csv"
+    assert draw(frame, design, checklist, 2026) == 0
+    original = checklist.read_bytes()
+    capsys.readouterr()
+
+    with pytest.raises(SystemExit) as error:
+        draw(frame, design, checklist, 2027)
+    assert error.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert f"Checklist already exists: {checklist}. Choose a new --output path." in captured.err
+    assert checklist.read_bytes() == original
 
 
 def test_zero_sample_lot_carries_population_into_tally(tmp_path, capsys):
@@ -256,6 +275,31 @@ def test_tally_locates_invalid_or_missing_results(tmp_path, capsys, rows, bad_pa
     assert captured.out == ""
     assert str(tmp_path / bad_path) in captured.err and f"line {line}" in captured.err
     assert "column" in captured.err and column in captured.err and reason in captured.err.lower()
+    assert not observations.exists()
+
+
+@pytest.mark.parametrize(
+    ("lot", "reason"),
+    [("L-999", "Use results from lot 'L-042'."), ("", "Enter a value in the 'lot_id' column.")],
+)
+def test_tally_rejects_bad_optional_result_lot_id_without_writing(tmp_path, capsys, lot, reason):
+    design = write_csv(tmp_path, "design.csv", "stratum,population,sample\nReceiving,2,2\n")
+    checklist = write_csv(
+        tmp_path, "checklist.csv", "lot_id,stratum,unit_id\nL-042,Receiving,R-001\nL-042,Receiving,R-002\n",
+    )
+    results = write_csv(
+        tmp_path, "results.csv", f"unit_id, LoT_ID ,result\nR-001,L-042,ok\n\nR-002,{lot},ok\n",
+    )
+    observations = tmp_path / "observations.csv"
+
+    with pytest.raises(SystemExit) as error:
+        tally(checklist, results, design, observations)
+
+    assert error.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert f"{results}: CSV line 4, column 2 ('lot_id')" in captured.err
+    assert reason in captured.err
     assert not observations.exists()
 
 

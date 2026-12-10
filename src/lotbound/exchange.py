@@ -95,13 +95,16 @@ def _invalid_csv_encoding(row: list[str], line: int, header: Optional[list[str]]
     return None
 
 
-def read_unit_rows(path: Path, required: tuple[str, ...]) -> Iterator[CsvRow]:
-    """Stream the required fields of a unit-level CSV, retaining their source locations."""
+def read_unit_rows(
+    path: Path, required: tuple[str, ...], *, optional: tuple[str, ...] = (),
+) -> Iterator[CsvRow]:
+    """Stream required fields and present optional columns with their source locations."""
     with path.open("r", encoding="utf-8-sig", errors="surrogateescape", newline="") as stream:
         record: list[str] = []
         reader = csv.reader(_track_record_lines(iter(stream), record), skipinitialspace=True, strict=True)
         header = None
         columns = {}
+        fields = required
         try:
             while True:
                 line = reader.line_num + 1
@@ -129,6 +132,7 @@ def read_unit_rows(path: Path, required: tuple[str, ...]) -> Iterator[CsvRow]:
                                 f"{path}: CSV header at line {line}, column {name!r}: "
                                 f"missing required header. Add a {name!r} column."
                             )
+                    fields += tuple(name for name in optional if name in columns)
                     continue
                 if len(row) > len(header):
                     raise ValueError(
@@ -136,7 +140,7 @@ def read_unit_rows(path: Path, required: tuple[str, ...]) -> Iterator[CsvRow]:
                         "Quote values with commas, remove extra fields, or add matching headers."
                     )
                 values = {}
-                for name in required:
+                for name in fields:
                     index = columns[name]
                     if index >= len(row) or not row[index].strip():
                         raise ValueError(

@@ -4,16 +4,15 @@ See how to plan a sample, check the design, draw a checklist, and review the res
 
 ## Quickstart
 
-Run this sequence from a fresh Git checkout with Python 3.9 or newer and [uv](https://docs.astral.sh/uv/). The example sets a tolerance of four exceptions and a risk threshold of 5% before inspection, then uses the supplied zero-finding observations. [Example inspection record](../examples/inspection-record.md), [design CSV](../examples/design.csv), [zero-finding CSV](../examples/plan.csv).
+Follow the [installation instructions](../README.md#install) and run the commands from the repository root. The example sets a tolerance of four exceptions and a risk threshold of 5% before inspection, then uses the supplied zero-finding observations. [Example inspection record](../examples/inspection-record.md), [design CSV](../examples/design.csv), [zero-finding CSV](../examples/plan.csv).
 
 `audit --output-dir` requires native no-replace directory rename support on the destination filesystem. Choose an unused output directory and use it in the verification paths. For a filesystem without this support, use the [individual-file commands](#export-individual-files).
 
 ```sh
-uv sync --locked --no-dev
-uv run --locked --no-dev lotbound assess examples/design.csv --alpha 0.05 --tolerance-count 4
-uv run --locked --no-dev lotbound audit examples/plan.csv --design examples/design.csv \
+lotbound assess examples/design.csv --alpha 0.05 --tolerance-count 4
+lotbound audit examples/plan.csv --design examples/design.csv \
   --alpha 0.05 --tolerance-count 4 --output-dir build/inspection
-uv run --locked --no-dev lotbound verify build/inspection/certificate.json \
+lotbound verify build/inspection/certificate.json \
   --plan examples/plan.csv --alpha 0.05 --tolerance-count 4 --json
 ```
 
@@ -24,10 +23,10 @@ With native rename support, the example exits with status 0 throughout. The desi
 After installing and assessing the design, run the audit and verification with explicit output paths. The files are staged together and published individually.
 
 ```sh
-uv run --locked --no-dev lotbound audit examples/plan.csv --design examples/design.csv \
+lotbound audit examples/plan.csv --design examples/design.csv \
   --alpha 0.05 --tolerance-count 4 --certificate build/inspection-files/certificate.json \
   --report build/inspection-files/report.html
-uv run --locked --no-dev lotbound verify build/inspection-files/certificate.json \
+lotbound verify build/inspection-files/certificate.json \
   --plan examples/plan.csv --alpha 0.05 --tolerance-count 4 --json
 ```
 
@@ -35,17 +34,17 @@ Both commands exit with status 0 for this example. Verification returns the same
 
 ### Check a saved risk threshold
 
-After the quickstart, save the preset threshold and pass the file with `--alpha-file`. [Commands to write the threshold file and verify the certificate](certificate.md#lotbound-certificates).
+After the quickstart, use `--alpha-file` to verify against the threshold recorded before inspection. [Verify with a threshold file](certificate.md#verify-with-a-threshold-file).
 
 ### Check the warehouse certificates
 
 Generate the bundled comparison report and verify its two certificates after installation.
 
 ```sh
-uv run --locked --no-dev lotbound demo --output build/warehouse-demo
-uv run --locked --no-dev lotbound verify build/warehouse-demo/uneven.json \
+lotbound demo --output build/warehouse-demo
+lotbound verify build/warehouse-demo/uneven.json \
   --plan src/lotbound/data/warehouse-uneven.csv --alpha 0.05 --tolerance-count 200 --json
-uv run --locked --no-dev lotbound verify build/warehouse-demo/balanced.json \
+lotbound verify build/warehouse-demo/balanced.json \
   --plan src/lotbound/data/warehouse-balanced.csv --alpha 0.05 --tolerance-count 200 --json
 ```
 
@@ -56,7 +55,7 @@ Open `build/warehouse-demo/report.html` to see the two allocations and their upp
 Run `assess` on the two warehouse designs to compare their sample budgets and risk at the same tolerance and alpha.
 
 ```sh
-uv run --locked --no-dev lotbound assess examples/warehouse-uneven.csv \
+lotbound assess examples/warehouse-uneven.csv \
   examples/warehouse-balanced.csv --alpha 0.05 --tolerance-count 200 --details
 ```
 
@@ -69,20 +68,16 @@ When a design passes the risk check, its maximum miss chance at `T + 1` bounds t
 In the small design, Front and Back each contain five units. With Back unsampled, all five exceptions could be there, making the chance of zero findings 100% at the first unacceptable total. Adding one Back draw lowers the maximum miss chance to 4%, so zero findings under the revised design would support tolerance 4 at 5% risk. Evaluate both plans before drawing either sample.
 
 ```sh
-uv run --locked --no-dev lotbound assess examples/design-unsampled.csv examples/design.csv \
+lotbound assess examples/design-unsampled.csv examples/design.csv \
   --alpha 0.05 --tolerance-count 4
 ```
 
 ## Plan a warehouse sample
 
-Follow the [installation instructions](../README.md#install) and run the commands from the repository root.
-
-This synthetic lot has 10,000 units across four groups. Before inspection, set a limit of 200 exceptions and use the default 5% risk threshold. Extract the group populations from the sample warehouse file and find the smallest sample.
+This synthetic lot has 10,000 units across four groups. Before inspection, set a limit of 200 exceptions and a 5% risk threshold. Find the smallest sample using the group populations in the sample warehouse file.
 
 ```sh
-mkdir -p build/warehouse
-cut -d, -f1,2 examples/warehouse-balanced.csv > build/warehouse/populations.csv
-lotbound plan build/warehouse/populations.csv --tolerance-count 200 \
+lotbound plan examples/warehouse-balanced.csv --alpha 0.05 --tolerance-count 200 \
   --design-out build/warehouse/design.csv
 ```
 
@@ -101,7 +96,7 @@ Review the planned sample counts in build/warehouse/design.csv.
 Check the design before drawing the sample.
 
 ```sh
-lotbound assess build/warehouse/design.csv --tolerance-count 200
+lotbound assess build/warehouse/design.csv --alpha 0.05 --tolerance-count 200
 ```
 
 ```text
@@ -117,7 +112,7 @@ For this example, simulate zero findings by adding an `exceptions` column. For a
 ```sh
 awk '{print $0 (NR == 1 ? ",exceptions" : ",0")}' build/warehouse/design.csv > build/warehouse/observations.csv
 lotbound audit build/warehouse/observations.csv --design build/warehouse/design.csv \
-  --tolerance-count 200 --report build/warehouse/report.html \
+  --alpha 0.05 --tolerance-count 200 --report build/warehouse/report.html \
   --certificate build/warehouse/certificate.json
 ```
 
@@ -132,7 +127,8 @@ Open build/warehouse/report.html.
 ### Verify the warehouse result
 
 ```sh
-lotbound verify build/warehouse/certificate.json --plan build/warehouse/observations.csv --tolerance-count 200
+lotbound verify build/warehouse/certificate.json --plan build/warehouse/observations.csv \
+  --alpha 0.05 --tolerance-count 200
 ```
 
 ```text
@@ -146,7 +142,8 @@ Inspection counts match build/warehouse/observations.csv.
 A different allocation of 200 inspections on the same lot leaves Returns under-sampled.
 
 ```sh
-lotbound audit src/lotbound/data/warehouse-uneven.csv --tolerance-count 200 --report build/warehouse/uneven.html
+lotbound audit src/lotbound/data/warehouse-uneven.csv --alpha 0.05 \
+  --tolerance-count 200 --report build/warehouse/uneven.html
 ```
 
 ```text
@@ -161,14 +158,12 @@ Open build/warehouse/uneven.html.
 
 ## Draw and tally a checklist
 
-Install the CLI as shown in the [README](../README.md#install).
-
-Run from the root of a cloned repository. These synthetic receiving records use a design in the format written by `plan --design-out`.
+These synthetic receiving records use a design in the format written by `plan --design-out`. Use a new checklist path for each draw.
 
 ```sh
 lotbound draw examples/unit-frame.csv examples/design.csv --seed 2026 --output build/checklist.csv
 lotbound tally build/checklist.csv examples/unit-results.csv --design examples/design.csv --output build/observations.csv
-lotbound audit build/observations.csv --design examples/design.csv --tolerance-count 4
+lotbound audit build/observations.csv --design examples/design.csv --alpha 0.05 --tolerance-count 4
 ```
 
 ```text
@@ -183,7 +178,7 @@ One worst-case placement puts 4 exceptions in Back, where 1 of 5 units were insp
 Review the inspection counts in build/observations.csv.
 ```
 
-The frame and checklist use `lot_id,stratum,unit_id` for one lot with unique unit IDs. Return one `unit_id,result` row per selected unit with `ok` or `exception`.
+The frame and checklist use `lot_id,stratum,unit_id` for one lot with unique unit IDs. Return one `unit_id,result` row per selected unit with `ok` or `exception`. If the results include `lot_id`, fill it in on every row with the same ID as the checklist.
 Keep the frame, design and seed to repeat the draw. It sorts strata and IDs, then uses Python's Mersenne Twister and a partial Fisher-Yates shuffle without replacement. Use `--details` for per-stratum counts.
 
 ## Installation and tests
@@ -197,11 +192,19 @@ uv run --locked pytest -q
 
 LotBound and its synthetic demo have no runtime dependencies and run offline. See the [installation instructions](../README.md#install) and the [CI script](../scripts/ci.sh).
 
+Record the source commit as well as the package version when you hand off results. The `v0.3.0` tag predates `plan`, `draw`, and `tally`.
+
 ## Use your own inspection
 
 1. Before inspecting, set the maximum acceptable exception count `T` and the risk threshold `alpha`.
 2. Use a complete sampling frame in which every unit in the lot belongs to exactly one stratum. Include unsampled strata. Establish uniform random selection without replacement independently within each stratum and verify that inspection classifies each sampled unit correctly. The CSV records stratum names and counts, so the sampling and classification checks occur separately.
-3. After zero findings, pass the preset `--design` CSV and `--tolerance-count T` to `audit`. The named strata, populations, and sample sizes must agree with the design. Row order may differ. If the inputs disagree, reconcile the records first. A sampling deviation requires evaluating what was actually done before applying the preset decision rule. If `upper <= T`, the result supports the tolerance at the stated nominal confidence level under that design. If `upper > T`, the zero findings are insufficient to establish the tolerance.
+3. After zero findings, pass the preset `--design` CSV, `--alpha`, and `--tolerance-count` to `audit`. The named strata, populations, and sample sizes must agree with the design. Row order may differ. If the inputs disagree, reconcile the records first. A sampling deviation requires evaluating what was actually done before applying the preset decision rule. If `upper <= T`, the result supports the tolerance at the stated nominal confidence level under that design. If `upper > T`, the zero findings are insufficient to establish the tolerance.
+
+The quickstart supports a limit of four exceptions at 5% risk, with an upper bound of four. With a preset risk threshold of 1%, the same observations give an upper bound of five and insufficient evidence for the limit.
+
+```sh
+lotbound audit examples/plan.csv --design examples/design.csv --alpha 0.01 --tolerance-count 4
+```
 
 Prepare a UTF-8 CSV up to 128 KiB with one row per stratum. Use `stratum,population` for `plan`, `stratum,population,sample` for `assess`, and `stratum,population,sample,exceptions` for `audit` and `compare`. Each required field needs a value. Headers can be reordered and are matched without regard to case or surrounding whitespace. Extra named columns are ignored. Remove `exceptions` from design files for `assess`. Quote counts with comma thousands separators, such as `"1,200"`.
 
@@ -214,7 +217,7 @@ LotBound trims leading and trailing whitespace from stratum names before checkin
 Pass two zero-finding CSVs with the same stratum names and population sizes. Sample sizes and row order can differ. The command prints each sample budget and its bound at a shared risk threshold, conditional on the zero-finding outcome under each plan. Add `--report` for a side-by-side report. `--primary-label` and `--comparison-label` accept shareable labels of up to 64 printable characters and display them alongside Plan A and Plan B identifiers.
 
 ```sh
-uv run --locked --no-dev lotbound compare src/lotbound/data/warehouse-uneven.csv \
+lotbound compare src/lotbound/data/warehouse-uneven.csv \
   src/lotbound/data/warehouse-balanced.csv --alpha 0.05 --tolerance-count 200 \
   --primary-label Uneven --comparison-label Proportional --report build/comparison.html
 ```
@@ -239,21 +242,13 @@ assert verify(result)
 
 [Python API reference](python-api.md) covers validation, return types, and ties.
 
-## Options and limits
-
-- Set `--tolerance-count` and `--alpha` before inspecting. The default alpha is 0.05.
-- Use `--report FILE` for an offline HTML report and `--details` to see the risk calculations in the terminal.
-- Use `--json` for summary fields from `assess`, `audit`, `compare`, and `verify`.
-- A completed zero-finding audit exits 0 even if the evidence is insufficient. An audit with valid positive findings exits 1 and directs you to your inspection procedure without writing result files. Invalid input exits 2.
-- Sample randomly without replacement within each group and independently across groups. Classify each sampled unit correctly.
-- Use a UTF-8 CSV. Population, design and observation CSVs can be up to 128 KiB. Keep unsampled groups with `sample` set to zero. Include 1 to 128 groups and up to 1,000,000 units in the lot.
-
 ## Assumptions and limits
 
-- The strata cover the whole lot without overlaps. Each stratum's sample is fixed in size, drawn uniformly without replacement and independently of the other strata. Each inspected unit is classified correctly as conforming or exceptional.
+See the [README](../README.md#assumptions-and-limits) for input size limits and exit statuses.
+
 - The result is a one-sided frequentist confidence bound for the total number of exceptional units across the strata. The upper endpoint is inclusive. A total is excluded when its maximum miss probability is at most `alpha`. Across repeated samples under the design, the procedure covers the true count at least `1 - alpha` of the time when any finding yields the full-lot bound.
-- The model covers a single inspection with zero observed exceptions. An audit with valid positive findings exits 1 and directs you to your inspection procedure. Sequential stopping, unequal selection probabilities within a stratum, measurement error, and weighted severities require different methods.
-- Inputs support 1 to 128 strata and up to 1,000,000 units in total. Use unique, printable stratum names of up to 64 characters. The `assess`, `audit`, and `compare` commands take `alpha` as a decimal with up to 12 places. For `verify`, the expected threshold can also be an exact fraction with decimal or `0x` hexadecimal integers. Large fixed-total queries can require large exact integers.
+- Sequential stopping, unequal selection probabilities within a stratum, measurement error, and weighted severities require different methods.
+- Use unique, printable stratum names of up to 64 characters. The `assess`, `audit`, and `compare` commands take `alpha` as a decimal with up to 12 places. For `verify`, the expected threshold can also be an exact fraction with decimal or `0x` hexadecimal integers. Large fixed-total queries can require large exact integers.
 - The report gives a hypothetical allocation that attains the maximum miss probability. With tied optimal placements, the CSV row order can change the placement shown while the bound and maximum miss probability stay the same. Nominal confidence is exact for CLI decimal thresholds. Miss probabilities are rounded for display, and endpoint labels show their exact relation to alpha. The certificate contains the exact fractions.
 
 ## Method and validation
@@ -261,11 +256,3 @@ assert verify(result)
 The no-finding probability in a stratum is hypergeometric. Adding another exception multiplies this probability by a nonincreasing factor. Selecting the largest factors across strata gives the exact maximum, and a binary search finds its crossing of the risk threshold. LotBound ranks the factors with integers and compares probabilities as exact fractions. [Derivation, complexity, and sources](method.md).
 
 The tests enumerate small populations and samples to check exact maximum probabilities and coverage. They also compare 33 probabilities against a checked-in fixture generated with base R, including two published stratified designs. A separate CI job regenerates that fixture with R 4.5.2 and compares the values within tolerance. One printed endpoint differs from the exact first-excluded count under the paper's convention. The method notes give both exact boundaries. [Reference examples and reproduction](method.md#reference-checks).
-
-## Related tools
-
-| Tool | What it covers | LotBound's scope |
-| --- | --- | --- |
-| [Apple sampleplan](https://github.com/apple-aiml-research/ml-sampleplan) | Sample sizes for data annotation, including hypergeometric single, double, and sequential acceptance sampling. | An upper bound and checkable placement for an already specified, stratified zero-finding design. |
-| [auditstratified](https://pypi.org/project/auditstratified/) | Design and evaluation for stratified monetary audits under the Dutch HARo framework. | An exact upper bound on the total count of binary exceptions under independent finite-lot sampling. |
-| [stdlib hypergeometric](https://www.npmjs.com/package/@stdlib/stats-base-dists-hypergeometric) | Distribution functions, moments, and quantiles for the hypergeometric law. | Integer optimization across strata, limit inversion, and certificate verification. |

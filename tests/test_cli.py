@@ -37,6 +37,15 @@ def test_demo_creates_two_checkable_certificates_and_offline_report(tmp_path, ca
             assert allocation["Returns"] == 776
 
 
+def test_audit_help_names_observations_and_required_columns(capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["audit", "--help"])
+    assert exc.value.code == 0
+    help_text = capsys.readouterr().out
+    assert "observations" in help_text.split("positional arguments:", 1)[0]
+    assert HEADER.strip() in help_text
+
+
 def test_audit_binds_certificate_to_the_csv_when_requested(tmp_path, capsys):
     plan = plan_file(tmp_path, "Front,5,4,0\nBack,5,1,0\n")
     certificate = tmp_path / "audit.json"

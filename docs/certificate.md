@@ -15,11 +15,13 @@ Each witness contains `defects`, an array of integer counts in strata order, and
 
 Run `lotbound verify certificate.json` to check feasibility, exact probabilities, allocation optimality, and the risk boundary. Use `verify --details` to print the recorded risk threshold as a percentage and exact fraction. To pin the threshold, pass a decimal with up to 12 places, such as `--alpha 0.05`, or copy the printed exact fraction, such as `--alpha 1/20` or a fraction with `0x` hexadecimal components. The `assess`, `audit`, and `compare` commands accept only the decimal form. Add `--plan plan.csv` to check stratum names, population counts, and sample counts. CSV row order can differ.
 
-Use `--alpha-file PATH` when the expected exact threshold is too long for a shell argument. The file is UTF-8, up to 2 MiB, and contains one value in the same form accepted by `--alpha`. Use `0x` notation for fraction components longer than 309 decimal digits. Surrounding whitespace is allowed. Supply one expected-alpha option. After following the [quickstart](guide.md#quickstart), a file containing the threshold from the inspection record can be used as follows.
+## Verify with a threshold file
+
+Use `--alpha-file PATH` when the expected exact threshold is too long for a shell argument. The file is UTF-8, up to 2 MiB, and contains one value in the same form accepted by `--alpha`. Use `0x` notation for fraction components longer than 309 decimal digits. Surrounding whitespace is allowed. Supply one expected-alpha option. After following the [quickstart](guide.md#quickstart), write the threshold from the inspection record and verify the certificate.
 
 ```sh
 printf '%s\n' '1/20' > build/agreed-alpha.txt
-uv run --locked --no-dev lotbound verify build/inspection/certificate.json \
+lotbound verify build/inspection/certificate.json \
   --plan examples/plan.csv --alpha-file build/agreed-alpha.txt --tolerance-count 4 --json
 ```
 

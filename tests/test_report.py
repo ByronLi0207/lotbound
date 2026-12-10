@@ -65,7 +65,8 @@ class ReportTests(unittest.TestCase):
         self.assertIn("Comparison sample allocation", html)
         self.assertIn('<caption class="plan-caption">Primary</caption>', html)
         self.assertIn('<caption class="plan-caption">Comparison</caption>', html)
-        self.assertEqual(report.header_rows.count(["Stratum", "Units", "Inspected", "At bound"]), 2)
+        columns = ["Stratum", "Units", "Inspected", "Hypothetical exceptions at the bound"]
+        self.assertEqual(report.header_rows.count(columns), 2)
         self.assertIn(["North", "5", "4", "0"], report.rows)
         self.assertIn(["North", "5", "3", "1"], report.rows)
         self.assertIn(["South", "5", "1", "4"], report.rows)
@@ -149,7 +150,7 @@ class ReportTests(unittest.TestCase):
         self.assertIn('id="observed-risk-heading">Maximum miss probability</strong>', html)
         self.assertIn(("aria-labelledby", "observed-risk-heading"), report.attributes)
         self.assertIn("chance of finding zero exceptions", " ".join(html.split()))
-        self.assertIn('id="table-note">At bound shows a hypothetical placement', html)
+        self.assertIn('id="table-note">These counts show a hypothetical placement', html)
         self.assertIn(("aria-describedby", "table-note"), report.attributes)
         self.assertIn("CSV row order", html)
 

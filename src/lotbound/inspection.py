@@ -110,7 +110,13 @@ def tally_results(
     )
     seen: dict[str, CsvLocation] = {}
     exceptions: Counter[str] = Counter()
-    for row in read_unit_rows(results, ("unit_id", "result")):
+    for row in read_unit_rows(results, ("unit_id", "result"), optional=("lot_id",)):
+        result_lot = row.values.get("lot_id")
+        if lot_id is not None and result_lot is not None and result_lot != lot_id:
+            raise ValueError(
+                f"{row.location('lot_id')}: Found lot {result_lot!r} in the results for checklist {checklist}. "
+                f"Use results from lot {lot_id!r}."
+            )
         unit = row["unit_id"]
         if unit in seen:
             raise ValueError(
