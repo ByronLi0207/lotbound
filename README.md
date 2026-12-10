@@ -2,6 +2,8 @@
 
 lotbound helps warehouse and quality teams decide how many units to inspect in each group. If no exceptions are found, it calculates an upper bound for how many could still be in the lot and checks it against a preset limit.
 
+![Warehouse report comparing two allocations of 200 inspections. The upper bounds are 776 and 147.](assets/warehouse-report.png)
+
 ## Install
 
 Use Python 3.9 or newer. The package has no runtime dependencies.
