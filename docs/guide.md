@@ -83,13 +83,10 @@ lotbound plan examples/warehouse-balanced.csv --alpha 0.05 --tolerance-count 200
 
 ```text
 Minimum sample: 147 of 10,000 units for a limit of 200 exceptions.
-Sample by stratum:
-  Receiving: 59
-  Reserve: 44
-  Pick faces: 29
-  Returns: 15
 Review the planned sample counts in build/warehouse/design.csv.
 ```
+
+Add `--details` to show the allocation and risk in the terminal.
 
 ### Check the warehouse design
 
@@ -181,36 +178,7 @@ Review the inspection counts in build/observations.csv.
 The frame and checklist use `lot_id,stratum,unit_id` for one lot with unique unit IDs. Return one `unit_id,result` row per selected unit with `ok` or `exception`. If the results include `lot_id`, fill it in on every row with the same ID as the checklist.
 Keep the frame, design and seed to repeat the draw. It sorts strata and IDs, then uses Python's Mersenne Twister and a partial Fisher-Yates shuffle without replacement. Use `--details` for per-stratum counts.
 
-## Archive a receiving inspection
-
-Follow the [synthetic receiving example](case-receiving.md) to create the design, checklist, and unit results below. The [inspection record](../examples/receiving-inspection.csv) is synthetic too. Use the same design, risk threshold, exception limit, and seed recorded for the draw.
-
-```sh
-lotbound archive build/receiving/checklist.csv build/receiving/results.csv \
-  --design build/receiving/design.csv --inspection-record examples/receiving-inspection.csv \
-  --seed 20261210 --alpha 0.05 --tolerance-count 3 --output-dir build/receiving/archive
-```
-
-```text
-Zero findings support the exception limit.
-Upper bound: 3 (25%) at 95% nominal confidence | Limit: 3
-Inspected: 6 of 12 units
-One worst-case placement puts 3 exceptions in PALLET-A, where 3 of 7 units were inspected.
-Archive written to build/receiving/archive (summary.csv, report.html, certificate.json).
-```
-
-Use one CSV row with `Receipt No`, `Part No`, `Inspection Item`, `Inspection Date`, and `Measurement Unit`. Header case and extra spaces are ignored. Dates use `YYYY-MM-DD`, `YYYY/MM/DD`, or month-first `M/D/YYYY` and are saved as `YYYY-MM-DD`. The receipt must match the checklist's lot. Use a checklist with at least one selected unit and a result for every selected ID.
-
-`archive` reconciles the checklist and results against the design, then writes the three files together to a new directory. `summary.csv` has one row with the decision, receipt, counts in units, and risk and confidence in percent. `report.html` adds the sample counts by group. Open either file to read the receipt, part, inspection item, date, measurement unit, checklist name, and seed. In Excel, import numeric-only identifiers as Text to keep leading zeros.
-
-Keep the source frame, design, checklist, raw measurements, and inspection record with the archive. The checklist SHA-256 identifies the exact CSV used. The seed is the value supplied from the draw record. Repeat `draw` with the saved frame, design, and seed to confirm the selection.
-
-```sh
-lotbound verify build/receiving/archive/certificate.json --plan build/receiving/observations.csv \
-  --alpha 0.05 --tolerance-count 3
-```
-
-Follow your inspection procedure when the archive command reports exceptions and exits 1. It publishes a zero-finding archive only.
+To file a receiving decision with a report and certificate, follow the [receiving case](case-receiving.md#archive-a-receiving-inspection).
 
 ## Installation and tests
 

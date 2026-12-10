@@ -40,17 +40,17 @@ The bound of 147 meets the preset limit of 200. The placement is hypothetical.
 
 ## More commands
 
-Run these from the repository root. Use a new path for each checklist, tally CSV, and audit directory. Draw the checklist before tallying. Save the report and certificate before verifying.
+Run these from the repository root with unused output paths. Audit and archive directories require [native no-replace rename support](docs/certificate.md#publish-audit-files).
 
 | Task | Command | Guide |
 | --- | --- | --- |
 | Find the smallest sample | `lotbound plan examples/warehouse-balanced.csv --alpha 0.05 --tolerance-count 200 --design-out build/warehouse/design.csv` | [Plan a sample](docs/guide.md#plan-a-warehouse-sample) |
 | Check a design before inspection | `lotbound assess examples/warehouse-balanced.csv --alpha 0.05 --tolerance-count 200` | [Check the design risk](docs/guide.md#compare-designs-before-inspection) |
 | Draw a checklist | `lotbound draw examples/unit-frame.csv examples/design.csv --seed 2026 --output build/checklist.csv` | [Draw a checklist](docs/guide.md#draw-and-tally-a-checklist) |
-| Turn checklist results into counts | `lotbound tally build/checklist.csv examples/unit-results.csv --design examples/design.csv --output build/observations.csv` | [Tally the results](docs/guide.md#draw-and-tally-a-checklist) |
+| Turn checklist results into counts | `lotbound tally build/checklist.csv examples/unit-results.csv --design examples/design.csv --output build/observations.csv` | Run **Draw a checklist** first. [Tally the results](docs/guide.md#draw-and-tally-a-checklist) |
 | Save a report and certificate | `lotbound audit src/lotbound/data/warehouse-balanced.csv --design examples/warehouse-balanced.csv --alpha 0.05 --tolerance-count 200 --output-dir build/warehouse-audit` | [Publish an audit](docs/guide.md#quickstart) |
-| File a receiving inspection | `lotbound archive build/receiving/checklist.csv build/receiving/results.csv --design build/receiving/design.csv --inspection-record examples/receiving-inspection.csv --seed 20261210 --alpha 0.05 --tolerance-count 3 --output-dir build/receiving/archive` | [Archive a receiving inspection](docs/guide.md#archive-a-receiving-inspection) |
-| Verify a certificate against the inspection counts | `lotbound verify build/warehouse-audit/certificate.json --plan src/lotbound/data/warehouse-balanced.csv --alpha 0.05 --tolerance-count 200` | [Verify the result](docs/guide.md#quickstart) |
+| File a receiving inspection | `lotbound archive build/receiving/checklist.csv build/receiving/results.csv --design build/receiving/design.csv --inspection-record examples/receiving-inspection.csv --seed 20261210 --alpha 0.05 --tolerance-count 3 --output-dir build/receiving/archive` | [Archive a receiving inspection](docs/case-receiving.md#archive-a-receiving-inspection) |
+| Verify a certificate against the inspection counts | `lotbound verify build/warehouse-audit/certificate.json --plan src/lotbound/data/warehouse-balanced.csv --alpha 0.05 --tolerance-count 200` | Run **Save a report and certificate** first. [Verify the result](docs/guide.md#quickstart) |
 | Reproduce the warehouse report | `lotbound demo --output build/warehouse-demo` | [Run the warehouse demo](docs/guide.md#check-the-warehouse-certificates) |
 
 The [guide](docs/guide.md) has full examples and output options.

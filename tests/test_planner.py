@@ -50,6 +50,9 @@ def test_plan_matches_exhaustive_designs_and_defect_placements(tmp_path, capsys,
             minimum = next(size for size, risk in frontier if risk <= Fraction(alpha))
             assert sum(samples) == minimum, (populations, defects, alpha, samples)
             assert stdout.startswith(f"Minimum sample: {minimum} of ")
+            assert stdout.splitlines()[1:3] == [
+                f"Review the planned sample counts in {output}.", "Sample by stratum:",
+            ]
             risk = brute_risk(populations, samples, defects)
             assert risk <= Fraction(alpha)
             shown_risk = re.search(r"Maximum miss probability at .*: (?:about )?([0-9.]+)%", stdout)[1]
@@ -91,7 +94,10 @@ def test_plan_exports_a_reusable_design_and_protects_input(tmp_path, capsys):
     design = tmp_path / "design.csv"
     args = ["plan", str(source), "--tolerance-count", "3", "--design-out"]
     assert main([*args, str(design)]) == 0
-    capsys.readouterr()
+    assert capsys.readouterr().out.splitlines() == [
+        "Minimum sample: 6 of 12 units for a limit of 3 exceptions.",
+        f"Review the planned sample counts in {design}.",
+    ]
     assert design.read_text(encoding="utf-8").startswith('stratum,population,sample\n"Dock, west",8,')
     assert main(["assess", str(design), "--tolerance-count", "3"]) == 0
     assert "Zero findings would support the exception limit." in capsys.readouterr().out

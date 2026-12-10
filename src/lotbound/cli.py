@@ -308,11 +308,12 @@ def _plan_sample_file(args: argparse.Namespace) -> None:
     population = sum(s.population for s in result.strata)
     sample = sum(s.sample for s in result.strata)
     print(f"Minimum sample: {sample:,} of {population:,} units for a limit of {result.tolerance_count:,} exceptions.")
-    print("Sample by stratum:")
-    for stratum in result.strata:
-        print(f"  {stratum.name}: {stratum.sample:,}")
     if args.design_out is not None:
         print(f"Review the planned sample counts in {args.design_out}.")
+    if args.design_out is None or args.details:
+        print("Sample by stratum:")
+        for stratum in result.strata:
+            print(f"  {stratum.name}: {stratum.sample:,}")
     if not args.details:
         return
     print(f"Risk threshold (alpha): {_risk_label(result.alpha)}.")
@@ -396,23 +397,26 @@ def _tally_file(args: argparse.Namespace) -> None:
 
 
 def _summary(
-    result: AuditResult, tolerance: Optional[int], *, details: bool, next_step: Optional[str] = None
+    result: AuditResult, tolerance: Optional[int], *, details: bool, next_step: Optional[str] = None,
+    compact: bool = False,
 ) -> None:
     population = sum(item.population for item in result.strata)
     sample = sum(item.sample for item in result.strata)
     confidence = nominal_percent(1 - result.alpha)
     upper = result.upper
     print(_audit_verdict(upper.total, tolerance))
+    if compact and next_step is not None:
+        print(next_step)
     limit = f" | Limit: {tolerance:,}" if tolerance is not None else ""
     print(f"Upper bound: {upper.total:,} ({percent(Fraction(upper.total, population))})"
           f" at {confidence} nominal confidence{limit}")
     print(f"Inspected: {sample:,} of {population:,} units")
-    key = largest_exception_allocation(result)
+    key = largest_exception_allocation(result) if details or not compact else None
     if key is not None:
         stratum, count = key
         print(f"One worst-case placement puts {count:,} exceptions in {stratum.name}, "
               f"where {stratum.sample:,} of {stratum.population:,} units were inspected.")
-    if next_step is not None:
+    if not compact and next_step is not None:
         print(next_step)
     if not details:
         return
@@ -522,15 +526,16 @@ def _archive_file(args: argparse.Namespace) -> int:
         draw_seed=str(args.seed), design_file=args.design.name, results_file=args.results.name,
     )
     result = audit(plan, args.alpha)
+    receipt_columns = [(key, label) for key, label in ARCHIVE_LABELS if key in receipt]
     header = (
-        "Decision", *(label for _, label in ARCHIVE_LABELS),
+        "Decision", *(label for _, label in receipt_columns),
         "Lot Size (units)", "Inspected (units)", "Exceptions Found (units)", "Upper Bound (units)",
-        "Exception Limit (units)", "Risk Threshold (%)", "Nominal Confidence (%)",
+        "Exception Limit (units)", "Nominal Confidence (%)",
     )
     summary_row = (
-        _audit_verdict(result.upper.total, tolerance), *(getattr(archive, key) for key, _ in ARCHIVE_LABELS),
+        _audit_verdict(result.upper.total, tolerance), *(receipt[key] for key, _ in receipt_columns),
         population, inspected, findings, result.upper.total, tolerance,
-        nominal_percent(result.alpha).removesuffix("%"), nominal_percent(1 - result.alpha).removesuffix("%"),
+        nominal_percent(1 - result.alpha).removesuffix("%"),
     )
     summary = "\ufeff" + _workflow_csv(header, [summary_row], lineterminator="\r\n")
     publish_audit_directory(
@@ -539,7 +544,7 @@ def _archive_file(args: argparse.Namespace) -> int:
         summary=summary,
     )
     _summary(
-        result, tolerance, details=args.details,
+        result, tolerance, details=args.details, compact=True,
         next_step=f"Archive written to {args.output_dir} (summary.csv, report.html, certificate.json).",
     )
     return 0

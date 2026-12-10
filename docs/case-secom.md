@@ -17,12 +17,12 @@ lotbound draw secom-frame.csv design.csv --seed 20261210 --output checklist.csv
 
 ```text
 Minimum sample: 58 of 1,567 units for a limit of 78 exceptions.
+Review the planned sample counts in design.csv.
 Sample by stratum:
   2008-07: 3
   2008-08: 20
   2008-09: 22
   2008-10: 13
-Review the planned sample counts in design.csv.
 Risk threshold (alpha): 5% (exactly 1/20).
 Maximum miss probability at 79 exceptions: about 4.907775% (below alpha).
 Checklist ready for lot SECOM: 58 of 1,567 units.

@@ -14,6 +14,8 @@ The [example script](../examples/adapt-receiving.py) uses these column mappings.
 
 Use a WMS export for one receipt and part, with one unique serial per row and `Qty (ea)` equal to 1. Keep the original station export with the measured height, defect code, inspector ID, and date. The result mapping uses the station's recorded status.
 
+## Build the sample and results
+
 Run these commands from the repository root after [installing LotBound](../README.md#install). Use a fresh output path for each run.
 
 ```sh
@@ -33,17 +35,57 @@ DEMO-RCV-001,DEMO-PCB-01,DEMO-SUP-07,PALLET-A,A-01,04,DEMO-004
 DEMO-RCV-001,DEMO-PCB-01,DEMO-SUP-07,PALLET-A,A-01,03,DEMO-003
 ```
 
-Convert the station export, then check it against the drawn IDs and design.
+Convert the station export to unit results.
 
 ```sh
 python3 examples/adapt-receiving.py result examples/receiving-station.csv --output build/receiving/results.csv
-lotbound tally build/receiving/checklist.csv build/receiving/results.csv \
-  --design build/receiving/design.csv --output build/receiving/observations.csv
 ```
 
 ```text
 Mapped 6 results to LotBound statuses.
 CSV written to build/receiving/results.csv.
+```
+
+## Archive a receiving inspection
+
+Run the commands in [Build the sample and results](#build-the-sample-and-results) to create the design, checklist, and unit results under `build/receiving/`. Use the same design, risk threshold, exception limit, and seed recorded for the draw. The [inspection record](../examples/receiving-inspection.csv) is synthetic. Choose an unused archive directory on a filesystem with [native no-replace rename support](certificate.md#publish-audit-files).
+
+```sh
+lotbound archive build/receiving/checklist.csv build/receiving/results.csv \
+  --design build/receiving/design.csv --inspection-record examples/receiving-inspection.csv \
+  --seed 20261210 --alpha 0.05 --tolerance-count 3 --output-dir build/receiving/archive
+```
+
+```text
+Zero findings support the exception limit.
+Archive written to build/receiving/archive (summary.csv, report.html, certificate.json).
+Upper bound: 3 (25%) at 95% nominal confidence | Limit: 3
+Inspected: 6 of 12 units
+```
+
+Use one CSV row with `Receipt No`, `Part No`, `Inspection Item`, `Inspection Date`, and `Measurement Unit`. Header case and extra spaces are ignored. Dates use `YYYY-MM-DD`, `YYYY/MM/DD`, or month-first `M/D/YYYY` and are saved as `YYYY-MM-DD`. The receipt must match the checklist's lot. Use a checklist with at least one selected unit and a result for every selected ID.
+
+`archive` reconciles the checklist and results against the design. For zero findings, it writes three files together to a new directory. `summary.csv` has one row with the receipt details, decision, counts in units, and nominal confidence in percent. In Excel, import numeric-only identifiers as Text to keep leading zeros. `report.html` shows the upper bound and sample counts by group. `certificate.json` records the seed, checklist checksum, and source filenames.
+
+Keep the source frame, design, checklist, raw measurements, and inspection record with the archive. The checklist SHA-256 identifies the exact CSV used. Repeat `draw` with the saved frame, design, and seed to confirm the selection.
+
+If `archive` reports exceptions and exits 1, follow your inspection procedure.
+
+### Verify against the inspection counts
+
+To verify with `--plan`, use `tally` to write the inspection counts from the checklist, unit results, and design. `archive` already reconciles those inputs when it files the result.
+
+```sh
+lotbound tally build/receiving/checklist.csv build/receiving/results.csv \
+  --design build/receiving/design.csv --output build/receiving/observations.csv
+lotbound verify build/receiving/archive/certificate.json --plan build/receiving/observations.csv \
+  --alpha 0.05 --tolerance-count 3
+```
+
+```text
 Inspection reconciled for lot DEMO-RCV-001: 6 units checked, 0 exceptions.
 Inspection counts written to build/receiving/observations.csv.
+Verified result. Zero findings support the exception limit.
+Upper bound: 3 | Limit: 3
+Inspection counts match build/receiving/observations.csv.
 ```

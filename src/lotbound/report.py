@@ -212,11 +212,13 @@ def _endpoint_probability(probability: Fraction, alpha: Fraction) -> str:
     )
 
 
-def _card(result: AuditResult, title: str, variant: str, alpha_label: str) -> str:
+def _card(result: AuditResult, title: Optional[str], variant: str, alpha_label: str) -> str:
     population = sum(stratum.population for stratum in result.strata)
     sample = sum(stratum.sample for stratum in result.strata)
     upper = result.upper
     excluded = result.first_excluded
+    bound_label = "Upper bound on exceptions"
+    caption = f'          <p class="metric-caption">{bound_label}</p>\n' if title else ""
     fraction = (
         f'<span class="metric-rate">{_rate_label(Fraction(upper.total, population))}'
         " of population</span>"
@@ -241,14 +243,13 @@ def _card(result: AuditResult, title: str, variant: str, alpha_label: str) -> st
         )
     return f"""
       <article class="card {variant}">
-        <h2>{title}</h2>
+        <h2>{title or bound_label}</h2>
         <div class="metric">
           <strong class="big-number">{upper.total:,}</strong>
           {fraction}
         </div>
         <div class="metric-context">
-          <p class="metric-caption">Upper bound on exceptions</p>
-          <p class="sample-size">{sample:,} inspected / {population:,} units</p>
+{caption}          <p class="sample-size">{sample:,} inspected / {population:,} units</p>
         </div>
         {key_stratum}
         <details class="bound-details">
@@ -284,12 +285,15 @@ def _sampling_bar(
             </span>"""
 
 
-def _audit_table(label: Optional[str], rows: list[tuple[str, int, int, int]]) -> str:
+def _audit_table(
+    label: Optional[str], rows: list[tuple[str, int, int, int]], *, short_heading: bool = False,
+) -> str:
     caption = (
         f'<caption class="plan-caption">{label}</caption>'
         if label
         else '<caption class="sr-only">Audit counts by stratum</caption>'
     )
+    bound_heading = "Exceptions at bound" if short_heading else "Hypothetical exceptions at the bound"
     body_rows = "\n".join(
         f'<tr><th scope="row"><bdi>{name}</bdi></th>'
         f"<td>{population:,}</td><td>{sample:,}</td><td>{defects:,}</td></tr>"
@@ -303,7 +307,7 @@ def _audit_table(label: Optional[str], rows: list[tuple[str, int, int, int]]) ->
             {caption}
             <thead>
               <tr><th class="stratum-header" scope="col">Stratum</th><th scope="col">Units</th>
-                <th scope="col">Inspected</th><th scope="col">Hypothetical exceptions at the bound</th></tr>
+                <th scope="col">Inspected</th><th scope="col">{bound_heading}</th></tr>
             </thead>
             <tbody>{body_rows}</tbody>
             <tfoot>
@@ -405,7 +409,9 @@ def render_report(
         }
 
     alpha = escape(nominal_percent(result.alpha))
-    title = f"{primary_identity} sample allocation" if compared else primary_identity
+    title: Optional[str] = f"{primary_identity} sample allocation" if compared else primary_identity
+    if archive is not None and not compared and primary_label is None:
+        title = None
     cards = _card(result, title, "observed", alpha)
     if comparison is not None:
         cards += _card(comparison, f"{comparison_identity} sample allocation", "comparison", alpha)
@@ -440,7 +446,10 @@ def render_report(
             f'<div class="chart-row"><dt><bdi>{name}</bdi></dt><dd>{bars}</dd></div>'
         )
 
-    tables = _audit_table(primary_identity if compared or primary_label is not None else None, table_rows)
+    tables = _audit_table(
+        primary_identity if compared or primary_label is not None else None,
+        table_rows, short_heading=archive is not None and not compared,
+    )
     if compared:
         tables += _audit_table(comparison_identity, comparison_table_rows)
     chart_rows_html = "\n".join(chart_rows)

@@ -84,12 +84,18 @@ def test_archived_certificate_requires_a_preset_tolerance():
         exchange.certificate_text(result, archive=inspection_record())
 
 
-def test_archived_report_puts_visible_inspection_fields_after_its_conclusion():
+def test_archived_report_puts_decision_and_labeled_bound_before_inspection_fields():
     result = audit([Stratum("Pallet 1", 5, 2)])
     archive = replace(inspection_record(), receipt_no="RCV-<00047>", draw_seed="-7")
     html = render_report(result, tolerance=3, archive=archive)
+    bound_heading = "<h2>Upper bound on exceptions</h2>"
+    bound_number = '<strong class="big-number">3</strong>'
     heading = '<h2 id="inspection-heading">Inspection record</h2>'
-    assert html.index("Supports the exception limit") < html.index(heading)
+    assert bound_heading in html
+    assert html.index("Supports the exception limit") < html.index(bound_heading)
+    assert html.index(bound_heading) < html.index(bound_number) < html.index(heading)
+    assert html.count("Upper bound on exceptions") == 1
+    assert '<th scope="col">Exceptions at bound</th>' in html
     assert heading not in render_report(result, tolerance=3)
     assert "<script>" not in html
     for field, label in exchange.ARCHIVE_LABELS:

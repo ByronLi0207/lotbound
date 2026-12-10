@@ -40,7 +40,7 @@ Pass `verify --tolerance-count T` to check that the recorded tolerance matches t
 
 `archive` writes a version 3 certificate. Its `inspection` object stores the receipt number (`receipt_no`), part number (`part_no`), inspection item (`inspection_item`), ISO date (`inspection_date`), and measurement unit (`measurement_unit`). It records the input checklist, design, and results by filename (`checklist_file`, `design_file`, and `results_file`). `checklist_sha256` is the lowercase hexadecimal checksum of the checklist bytes. `draw_seed` is an integer stored as text to keep all digits.
 
-`verify` checks the metadata format and the exact bound. Compare the receipt and seed with the signed-off inspection record and the checksum with the saved checklist. [Receiving archive example](guide.md#archive-a-receiving-inspection).
+`verify` checks the metadata format and the exact bound. Compare the receipt and seed with the signed-off inspection record and the checksum with the saved checklist. [Receiving archive example](case-receiving.md#archive-a-receiving-inspection).
 
 ## Publish audit files
 

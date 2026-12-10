@@ -16,16 +16,16 @@ def write_csv(path, text):
 def archive_args(folder, date="12/10/2026", receipt="RCV-0007", finding="ok"):
     checklist = write_csv(
         folder / "checklist.csv",
-        "lot_id,stratum,unit_id\nRCV-0007,Front,F01\nRCV-0007,Front,F02\n"
+        "\ufefflot_id,stratum,unit_id\nRCV-0007,Front,F01\nRCV-0007,Front,F02\n"
         "RCV-0007,Front,F03\nRCV-0007,Front,F04\nRCV-0007,Back,B01\n",
     )
     results = write_csv(
         folder / "results.csv",
-        " LOT_ID , UNIT_ID , RESULT \n\nRCV-0007,B01," + finding
+        "\ufeff LOT_ID , UNIT_ID , RESULT \n\nRCV-0007,B01," + finding
         + "\nRCV-0007,F04,OK\nRCV-0007,F02,ok\nRCV-0007,F03,ok\nRCV-0007,F01,ok\n",
     )
     design = write_csv(
-        folder / "design.csv", " STRATUM , Population , sample \nFront,5.00,4\n\nBack,5,1\n"
+        folder / "design.csv", "\ufeff STRATUM , Population , sample \nFront,5.00,4\n\nBack,5,1\n"
     )
     record = write_csv(
         folder / "record.csv",
@@ -42,11 +42,14 @@ def archive_args(folder, date="12/10/2026", receipt="RCV-0007", finding="ok"):
 @pytest.mark.parametrize("date", ["12/10/2026", "2026/12/10", "2026-12-10"])
 def test_archive_reconciles_and_writes_matching_files(tmp_path, capsys, date):
     assert main(archive_args(tmp_path, date=date)) == 0
-    output = capsys.readouterr().out.splitlines()
-    assert output[0] == "Zero findings support the exception limit."
-    assert output[1] == "Upper bound: 4 (40%) at 95% nominal confidence | Limit: 4"
-    assert output[-1].startswith(f"Archive written to {tmp_path / 'archive'}")
     archive = tmp_path / "archive"
+    output = capsys.readouterr().out.splitlines()
+    assert output == [
+        "Zero findings support the exception limit.",
+        f"Archive written to {archive} (summary.csv, report.html, certificate.json).",
+        "Upper bound: 4 (40%) at 95% nominal confidence | Limit: 4",
+        "Inspected: 5 of 10 units",
+    ]
     summary = archive / "summary.csv"
     report = archive / "report.html"
     certificate = archive / "certificate.json"
@@ -59,10 +62,8 @@ def test_archive_reconciles_and_writes_matching_files(tmp_path, capsys, date):
         reader = csv.DictReader(source)
         assert reader.fieldnames == [
             "Decision", "Receipt No", "Part No", "Inspection Item", "Inspection Date",
-            "Measurement Unit", "Checklist File", "Checklist SHA-256", "Draw Seed",
-            "Design File", "Results File", "Lot Size (units)", "Inspected (units)",
-            "Exceptions Found (units)", "Upper Bound (units)", "Exception Limit (units)",
-            "Risk Threshold (%)", "Nominal Confidence (%)",
+            "Measurement Unit", "Lot Size (units)", "Inspected (units)", "Exceptions Found (units)",
+            "Upper Bound (units)", "Exception Limit (units)", "Nominal Confidence (%)",
         ]
         row, = reader
     checklist_hash = hashlib.sha256((tmp_path / "checklist.csv").read_bytes()).hexdigest()
@@ -71,16 +72,10 @@ def test_archive_reconciles_and_writes_matching_files(tmp_path, capsys, date):
     assert row["Inspection Item"] == "Pin height, row A"
     assert row["Inspection Date"] == "2026-12-10"
     assert row["Measurement Unit"] == "mm"
-    assert row["Checklist File"] == "checklist.csv"
-    assert row["Checklist SHA-256"] == checklist_hash
-    assert row["Draw Seed"] == "20261210"
-    assert row["Design File"] == "design.csv"
-    assert row["Results File"] == "results.csv"
     assert row["Lot Size (units)"] == "10"
     assert row["Inspected (units)"] == "5"
     assert row["Exceptions Found (units)"] == "0"
     assert row["Upper Bound (units)"] == row["Exception Limit (units)"] == "4"
-    assert row["Risk Threshold (%)"] == "5"
     assert row["Nominal Confidence (%)"] == "95"
     for label in ("Receipt No", "RCV-0007", "000482", "2026-12-10", "checklist.csv", "20261210"):
         assert label in report.read_text(encoding="utf-8")
@@ -88,7 +83,11 @@ def test_archive_reconciles_and_writes_matching_files(tmp_path, capsys, date):
     data = json.loads(certificate.read_text(encoding="utf-8"))
     assert data["schema_version"] == 3
     assert data["inspection"]["receipt_no"] == row["Receipt No"]
+    assert data["inspection"]["checklist_file"] == "checklist.csv"
     assert data["inspection"]["checklist_sha256"] == checklist_hash
+    assert data["inspection"]["draw_seed"] == "20261210"
+    assert data["inspection"]["design_file"] == "design.csv"
+    assert data["inspection"]["results_file"] == "results.csv"
     # Four exceptions all in Back leave one good Back unit out of five to draw.
     # A miss at five is possible only at the split 1 Front, 4 Back, with a
     # miss chance of 1/5 in each stratum.
@@ -124,8 +123,8 @@ def test_archive_accepts_a_grouped_population_count(tmp_path, capsys):
     output = capsys.readouterr().out.splitlines()
     assert output[0] == "Zero findings provide insufficient evidence for the exception limit."
     # A single draw misses D defective units with probability (1250-D)/1250.
-    assert output[1].startswith("Upper bound: 1,187 ")
-    assert output[2] == "Inspected: 1 of 1,250 units"
+    assert output[2].startswith("Upper bound: 1,187 ")
+    assert output[3] == "Inspected: 1 of 1,250 units"
 
 
 def test_archive_leaves_existing_destination_and_reports_findings(tmp_path, capsys):
