@@ -583,6 +583,7 @@ def render_weekly_handoff(
   <style>{_CSS}
     .weekly-table {{ overflow-x: auto; }}
     .weekly-table table {{ min-width: 38rem; table-layout: auto; }}
+    .weekly-table thead th {{ overflow-wrap: normal; }}
     .weekly-table td {{ white-space: normal; overflow-wrap: anywhere; }}
   </style>
 </head>

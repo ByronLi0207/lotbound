@@ -20,7 +20,7 @@ _PENDING = "Inspection pending"
 _SUPPORTS = "Supports the exception limit"
 _COLUMNS = (
     "Receipt No", "Part No", "Inspection Item", "Decision", "Inspected",
-    "Exceptions", "Exception Limit",
+    "Exceptions", "Exception Limit", "Upper Bound (ea)",
 )
 _ReceiptSummary = tuple[str, str, str, str, int, int, int, Optional[int]]
 
@@ -89,7 +89,6 @@ def weekly_handoff(
     """Join weekly inputs by receipt and order the handoff by decision."""
     records: dict[str, CsvRow] = {}
     dates = []
-    measurements = set()
     for row in read_unit_rows(
         records_path, (*_RECEIPT_FIELDS, _LIMIT), collapse_header_spaces=True, skip_blank_rows=True,
         aliases={"grn": _RECEIPT, "sku": "part no", "exception limit (units)": _LIMIT},
@@ -104,7 +103,6 @@ def weekly_handoff(
             if not row[field].isprintable():
                 raise ValueError(f"{row.location(field)}: Enter a value using printable characters.")
         dates.append(inspection_date(row))
-        measurements.add(row["measurement unit"])
         records[receipt] = row
     if not records:
         raise ValueError(f"{records_path}: Add at least one inspection record below the CSV header.")
@@ -140,11 +138,8 @@ def weekly_handoff(
         ("Inspection records", records_path.name),
         ("Reconciled counts", counts_path.name),
         ("Inspection dates", first if first == last else f"{first} to {last}"),
-        ("Measurement units", ", ".join(sorted(measurements))),
         ("Count unit", "ea"),
         ("Nominal confidence", nominal_percent(1 - alpha)),
     ]
     rows = [row for group in groups.values() for row in group]
-    if any(row[-1] is not None for row in rows):
-        return conclusion, metadata, (*_COLUMNS, "Upper Bound"), rows
-    return conclusion, metadata, _COLUMNS, [row[:-1] for row in rows]
+    return conclusion, metadata, _COLUMNS, rows

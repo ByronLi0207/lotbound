@@ -557,9 +557,7 @@ def _weekly_file(args: argparse.Namespace) -> None:
         raise ValueError(f"{args.output}: Choose a .csv or .html output file.")
     conclusion, metadata, columns, rows = weekly_handoff(args.records, args.counts, args.alpha)
     if output_format == ".csv":
-        text = "\ufeff" + _workflow_csv(
-            ("Metadata", "Value"), [*metadata, (), columns, *rows], lineterminator="\r\n",
-        )
+        text = "\ufeff" + _workflow_csv(columns, rows, lineterminator="\r\n")
     else:
         text = render_weekly_handoff(conclusion, metadata, columns, rows)
     _write_outputs(

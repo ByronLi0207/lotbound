@@ -193,22 +193,22 @@ lotbound weekly examples/receiving-week-records.csv examples/receiving-week-coun
 Weekly handoff written to build/receiving-week.csv.
 ```
 
-The CSV starts with shared details, including nominal confidence (95%), count unit (ea), and source file names. The table starts after the blank row.
+The CSV starts with the table header. Counts are in units (ea).
 
 ```csv
-Receipt No,Part No,Inspection Item,Decision,Inspected,Exceptions,Exception Limit,Upper Bound
+Receipt No,Part No,Inspection Item,Decision,Inspected,Exceptions,Exception Limit,Upper Bound (ea)
 DEMO-RCV-102,DEMO-CON-02,Connector pin height,Follow inspection procedure,6,2,3,
 DEMO-RCV-103,DEMO-CON-03,Connector pin height,Insufficient evidence for the exception limit,2,0,3,9
 DEMO-RCV-101,DEMO-CON-01,Connector pin height,Supports the exception limit,6,0,3,3
 ```
 
-Choose a fresh `.html` output path instead for a standalone report. Excel can open the UTF-8 CSV. Import numeric-only IDs as Text to keep leading zeros.
+Use a fresh `.html` output path for a report with the source file names, inspection dates, and nominal confidence. In Excel, import numeric-only IDs as Text to keep leading zeros.
 
 - **Records** use `GRN` (or `Receipt No`), `SKU` (or `Part No`), `Inspection Item`, `Inspection Date`, `Measurement Unit`, and the preset `Exception Limit (ea)` (or `Exception Limit (units)`).
 - **Counts** use `GRN` (or `Receipt No` or `lot_id`), `LPN` (or `Pallet ID` or `stratum`), `population`, `sample`, and `exceptions`. Tag each receipt's reconciled `tally` rows with its original receipt ID and append them to this file. Include every pallet, even when its sample count is zero.
 - Header case and extra spaces are ignored. Use dates as `YYYY-MM-DD`, `YYYY/MM/DD`, or month-first `M/D/YYYY`. Use whole counts, such as `1250` or quoted `"1,250.00"`.
 
-Use the same preset `--alpha` for all receipts. The command checks the counts and assumes the inspections were reconciled against their fixed designs. It lists exceptions first, followed by insufficient evidence and inspections with no units checked. The upper bound is blank for positive findings and pending inspections. The column is omitted if every bound is blank. A written handoff exits 0 with or without findings.
+Use the same preset `--alpha` for all receipts. The command checks the counts and assumes the inspections were reconciled against their fixed designs. It lists exceptions first, followed by insufficient evidence and inspections with no units checked. The `Upper Bound (ea)` column is always present. Its cells are blank for positive findings and pending inspections. A written handoff exits 0 with or without findings.
 
 ## Installation and tests
 
