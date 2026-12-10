@@ -40,7 +40,7 @@ The bound of 147 meets the preset limit of 200. The placement is hypothetical.
 
 ## More commands
 
-Run these from the repository root. Use an unused path for the checklist and the audit directory. Draw the checklist before tallying. Save the report and certificate before verifying.
+Run these from the repository root. Use a new path for each checklist, tally CSV, and audit directory. Draw the checklist before tallying. Save the report and certificate before verifying.
 
 | Task | Command | Guide |
 | --- | --- | --- |

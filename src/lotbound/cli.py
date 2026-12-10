@@ -22,13 +22,22 @@ from .core import (
 )
 from .display import largest_exception_allocation, nominal_percent, percent, risk_relation
 from .exchange import (
-    _CERTIFICATE_BYTES, _read_text, certificate_text, read_audit_record, read_design_file, read_plan,
-    read_observations_file, read_plan_file, read_population_file,
+    _CERTIFICATE_BYTES, _read_text, certificate_text, read_audit_inputs, read_audit_record,
+    read_design_file, read_observations_file, read_plan, read_plan_file, read_population_file,
 )
 from .handoff import publish_audit_directory
 from .inspection import OBSERVATION_COLUMNS, UNIT_COLUMNS, draw_checklist, tally_results
 from .planner import plan_sample
 from .report import render_report, validate_plan_label
+
+
+class _StoreOnce(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(namespace, "_seen_preset_options", ())
+        if self.dest in seen:
+            raise argparse.ArgumentError(self, "pass this option only once")
+        namespace._seen_preset_options = (*seen, self.dest)
+        setattr(namespace, self.dest, values)
 
 
 def _decimal_alpha(value: str) -> Fraction:
@@ -320,7 +329,7 @@ def _workflow_csv(header: Sequence[str], rows: Iterable[Sequence[object]]) -> st
     return output.getvalue()
 
 
-def _publish_checklist(staged: Path, path: Path) -> None:
+def _publish_new_workflow_csv(staged: Path, path: Path, label: str) -> None:
     try:
         try:
             os.link(staged, path)
@@ -339,14 +348,14 @@ def _publish_checklist(staged: Path, path: Path) -> None:
                 path.unlink(missing_ok=True)
                 raise
     except FileExistsError as error:
-        raise ValueError(f"Checklist already exists: {path}. Choose a new --output path.") from error
+        raise ValueError(f"{label} already exists: {path}. Choose a new --output path.") from error
 
 
 def _draw_file(args: argparse.Namespace) -> None:
     lot, population, counts, units = draw_checklist(args.frame, args.design, args.seed)
     _write_outputs(
         [(args.output, _workflow_csv(UNIT_COLUMNS, units))], protected=(args.frame, args.design),
-        publish=_publish_checklist,
+        publish=lambda staged, path: _publish_new_workflow_csv(staged, path, "Checklist"),
     )
     sample = sum(count for _, count in counts)
     print(f"Checklist ready for lot {lot}: {sample:,} of {population:,} units.")
@@ -363,6 +372,7 @@ def _tally_file(args: argparse.Namespace) -> None:
     _write_outputs(
         [(args.output, _workflow_csv(OBSERVATION_COLUMNS, rows))],
         protected=(args.checklist, args.results, args.design),
+        publish=lambda staged, path: _publish_new_workflow_csv(staged, path, "Inspection counts file"),
     )
     inspected = sum(sample for _, _, sample, _ in rows)
     findings = sum(exceptions for _, _, _, exceptions in rows)
@@ -417,10 +427,11 @@ def _audit_file(args: argparse.Namespace) -> int:
     tolerance = args.tolerance_count
     if args.output_dir and (args.certificate or args.report):
         raise ValueError("--output-dir cannot be combined with --certificate or --report.")
-    plan, findings = read_observations_file(args.plan)
     protected = (args.plan,)
-    if args.design is not None:
-        design = read_design_file(args.design)
+    if args.design is None:
+        plan, findings = read_observations_file(args.plan)
+    else:
+        plan, findings, design = read_audit_inputs(args.plan, args.design)
         if set(plan) != set(design):
             detail = _plan_difference(plan, design, ("population", "sample"))
             raise ValueError(
@@ -577,16 +588,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     plan = commands.add_parser("assess", help="Assess one or two sample designs before inspection.")
     plan.add_argument("design", type=Path)
     plan.add_argument("comparison", type=Path, nargs="?", help="second design for the same population")
-    plan.add_argument("--alpha", type=_decimal_alpha, default=DEFAULT_ALPHA,
+    plan.add_argument("--alpha", action=_StoreOnce, type=_decimal_alpha, default=DEFAULT_ALPHA,
                       help="risk threshold as an exact decimal (default: 0.05)")
     plan.add_argument("--exact-risk", action="store_true",
                       help="include the full miss-probability fraction in text output")
     plan.set_defaults(handler=_assess_file)
     planner = commands.add_parser("plan", help="Find the smallest sample for a zero-finding inspection.")
     planner.add_argument("populations", type=Path, help="CSV with stratum and population columns")
-    planner.add_argument("--alpha", type=_decimal_alpha, default=DEFAULT_ALPHA,
+    planner.add_argument("--alpha", action=_StoreOnce, type=_decimal_alpha, default=DEFAULT_ALPHA,
                          help="risk threshold as an exact decimal (default: 0.05)")
-    planner.add_argument("--tolerance-count", type=_tolerance_count, required=True,
+    planner.add_argument("--tolerance-count", action=_StoreOnce, type=_tolerance_count, required=True,
                          help="maximum acceptable number of exceptions in the lot")
     planner.add_argument("--design-out", type=Path, help="write a design CSV for assess or audit --design")
     planner.set_defaults(handler=_plan_sample_file)
@@ -608,7 +619,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     run.add_argument("plan", metavar="observations", type=Path,
                      help=f"inspection CSV with {','.join(OBSERVATION_COLUMNS)}")
     run.add_argument("--design", type=Path, help="check the observations against this preset design CSV")
-    run.add_argument("--alpha", type=_decimal_alpha, default=DEFAULT_ALPHA,
+    run.add_argument("--alpha", action=_StoreOnce, type=_decimal_alpha, default=DEFAULT_ALPHA,
                      help="risk threshold as an exact decimal (default: 0.05)")
     run.add_argument("--certificate", type=Path, help="write a JSON certificate with any preset tolerance")
     run.add_argument("--report", type=Path, help="write a self-contained HTML report")
@@ -618,7 +629,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     compare = commands.add_parser("compare", help="Compare two zero-exception plans.")
     compare.add_argument("primary", type=Path)
     compare.add_argument("comparison", type=Path)
-    compare.add_argument("--alpha", type=_decimal_alpha, default=DEFAULT_ALPHA,
+    compare.add_argument("--alpha", action=_StoreOnce, type=_decimal_alpha, default=DEFAULT_ALPHA,
                          help="shared risk threshold as an exact decimal (default: 0.05)")
     compare.add_argument("--report", type=Path, help="write a self-contained comparison report")
     compare.add_argument("--primary-label", help="display label for the first plan")
@@ -628,7 +639,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     check.add_argument("certificate", type=Path)
     check.add_argument("--plan", type=Path, help="verify that the certificate matches this CSV")
     alpha_source = check.add_mutually_exclusive_group()
-    alpha_source.add_argument("--alpha", type=_verification_alpha,
+    alpha_source.add_argument("--alpha", action=_StoreOnce, type=_verification_alpha,
                               help="expected exact risk threshold, as a decimal or fraction")
     alpha_source.add_argument("--alpha-file", type=Path,
                               help="UTF-8 file with one expected exact risk threshold")
@@ -636,7 +647,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     for command in (plan, run, compare, check):
         command.add_argument("--json", action="store_true", dest="json_output",
                              help="write a machine-readable summary to stdout")
-        command.add_argument("--tolerance-count", type=_tolerance_count, required=command is plan,
+        command.add_argument("--tolerance-count", action=_StoreOnce, type=_tolerance_count,
+                             required=command is plan,
                              help="preset maximum acceptable number of exceptions in the lot")
     sample = commands.add_parser("demo", help="Reproduce the bundled warehouse example.")
     sample.add_argument("--output", type=Path, default=Path("build"), help="output directory")

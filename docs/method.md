@@ -55,7 +55,7 @@ Gross and Frankel's section III uses population sizes 1,000 and 2,000 with two a
 
 The paper prints counts of 14 and 28. The first is the first excluded count under its stated rule. In the second design, 28 still has a maximum miss probability above 5%, so 29 is the first excluded count. [Gross and Frankel, 1988, section III](https://storage.googleapis.com/www.asasrms.org/Proceedings/papers/1988_134.pdf#page=4).
 
-The broader stratified inference framework maximizes exact probabilities over allocations. Related zero-hit products and decreasing marginal factors also appear in work on stratified election audits. LotBound applies this structure to fixed-size samples and unweighted binary units. [Wendell and Schmee, 1996](https://doi.org/10.1080/01621459.1996.10476950), [Higgins, Rivest and Stark, 2011](https://doi.org/10.2202/2151-7509.1031).
+The broader stratified inference framework maximizes exact probabilities over allocations. Related zero-hit products and decreasing marginal factors also appear in work on stratified election audits. LotBound applies this structure to fixed-size samples and unweighted binary units. [Wendell and Schmee, 1996](https://www.jstor.org/stable/2291677), [Higgins, Rivest and Stark, 2011](https://www.stat.berkeley.edu/~stark/Preprints/higginsRivestStark11.pdf).
 
 ## License of examples
 

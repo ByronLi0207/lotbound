@@ -190,6 +190,30 @@ def test_draw_refuses_to_overwrite_an_existing_checklist(tmp_path, capsys):
     assert checklist.read_bytes() == original
 
 
+def test_tally_refuses_to_overwrite_existing_inspection_counts(tmp_path, capsys):
+    design = write_csv(tmp_path, "design.csv", "stratum,population,sample\nReceiving,1,1\n")
+    checklist = write_csv(tmp_path, "checklist.csv", "lot_id,stratum,unit_id\nL-042,Receiving,R-001\n")
+    findings = write_csv(tmp_path, "findings.csv", "unit_id,result\nR-001,exception\n")
+    revised = write_csv(tmp_path, "revised.csv", "unit_id,result\nR-001,ok\n")
+    observations = tmp_path / "observations.csv"
+    audit = ["audit", str(observations), "--design", str(design), "--tolerance-count", "0"]
+
+    assert tally(checklist, findings, design, observations) == 0
+    assert main(audit) == 1
+    original = observations.read_bytes()
+    capsys.readouterr()
+
+    with pytest.raises(SystemExit) as error:
+        tally(checklist, revised, design, observations)
+    assert error.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert f"Inspection counts file already exists: {observations}. Choose a new --output path." in captured.err
+    assert observations.read_bytes() == original
+    assert main(audit) == 1
+    assert capsys.readouterr().out.startswith("Exceptions found.")
+
+
 def test_zero_sample_lot_carries_population_into_tally(tmp_path, capsys):
     frame = write_csv(tmp_path, "frame.csv", "lot_id,stratum,unit_id\nL-042,Returns,Q-001\n")
     design = write_csv(tmp_path, "design.csv", "stratum,population,sample\nReturns,1,0\n")

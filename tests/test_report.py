@@ -60,7 +60,7 @@ class ReportTests(unittest.TestCase):
         self.assertIn("30%", html)
         self.assertIn("95%", html)
         self.assertIn("<h1>Zero exceptions found in both plans</h1>", html)
-        self.assertIn("Both plans cover the same lot.", html)
+        self.assertIn("Both inputs have the same strata and population counts.", html)
         self.assertIn("Primary sample allocation", html)
         self.assertIn("Comparison sample allocation", html)
         self.assertIn('<caption class="plan-caption">Primary</caption>', html)

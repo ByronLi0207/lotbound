@@ -158,7 +158,7 @@ Open build/warehouse/uneven.html.
 
 ## Draw and tally a checklist
 
-These synthetic receiving records use a design in the format written by `plan --design-out`. Use a new checklist path for each draw.
+These synthetic receiving records use a design in the format written by `plan --design-out`. Use a new output path for each draw and tally.
 
 ```sh
 lotbound draw examples/unit-frame.csv examples/design.csv --seed 2026 --output build/checklist.csv
@@ -206,7 +206,7 @@ The quickstart supports a limit of four exceptions at 5% risk, with an upper bou
 lotbound audit examples/plan.csv --design examples/design.csv --alpha 0.01 --tolerance-count 4
 ```
 
-Prepare a UTF-8 CSV up to 128 KiB with one row per stratum. Use `stratum,population` for `plan`, `stratum,population,sample` for `assess`, and `stratum,population,sample,exceptions` for `audit` and `compare`. Each required field needs a value. Headers can be reordered and are matched without regard to case or surrounding whitespace. Extra named columns are ignored. Remove `exceptions` from design files for `assess`. Quote counts with comma thousands separators, such as `"1,200"`.
+Prepare a UTF-8 CSV up to 128 KiB with one row per stratum. Use `stratum,population` for `plan`, `stratum,population,sample` for `assess`, and `stratum,population,sample,exceptions` for `audit` and `compare`. Each required field needs a value. Headers can be reordered and are matched without regard to case or surrounding whitespace. With `audit --design`, an optional `lot_id` column must contain one consistent ID on every row. If both files include it, their IDs must match. Other extra named columns are ignored. Remove `exceptions` from design files for `assess`. Use whole counts. Quote counts with comma thousands separators, such as `"1,200"`.
 
 LotBound trims leading and trailing whitespace from stratum names before checking uniqueness. Enter zero in the `exceptions` column after a zero-finding inspection. Set `sample` to zero for an unsampled stratum and include it in the population.
 

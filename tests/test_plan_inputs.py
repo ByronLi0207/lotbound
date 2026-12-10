@@ -73,6 +73,70 @@ def test_audit_design_matches_reordered_rows_and_keeps_observed_certificate_orde
 
 
 @pytest.mark.parametrize(
+    ("lot_ids", "line", "problem"),
+    [
+        (("LOT-B", "LOT-B"), 2, "Use the observations and design for the same lot."),
+        (("LOT-A", "LOT-B"), 3, "Use one lot ID throughout this file."),
+        (("LOT-A", ""), 3, "Enter the lot ID in every row."),
+    ],
+)
+def test_audit_rejects_conflicting_or_missing_explicit_lot_ids(tmp_path, capsys, lot_ids, line, problem):
+    plan = write_csv(
+        tmp_path, "b-obs.csv", "lot_id," + PLAN_HEADER,
+        "".join(f"{lot},{row}\n" for lot, row in zip(lot_ids, PLAN_ROWS.splitlines())),
+    )
+    design = write_csv(
+        tmp_path, "a-design.csv", "lot_id," + DESIGN_HEADER,
+        "LOT-A,Front,5,2\nLOT-A,Back,5,1\n",
+    )
+    report = tmp_path / "unwritten.html"
+
+    with pytest.raises(SystemExit) as error:
+        cli.main(["audit", str(plan), "--design", str(design), "--report", str(report)])
+
+    assert error.value.code == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert f"{plan}: CSV line {line}, column 1 ('lot_id')" in captured.err
+    assert problem in captured.err
+    if line == 2:
+        assert f"{design}: CSV line 2, column 1 ('lot_id')" in captured.err
+        assert "'LOT-A'" in captured.err and "'LOT-B'" in captured.err
+    assert not report.exists()
+
+
+@pytest.mark.parametrize("design_has_lot", [True, False])
+def test_audit_allows_matching_or_unrecorded_design_lot_id(tmp_path, capsys, design_has_lot):
+    plan = write_csv(
+        tmp_path, "observed.csv", "lot_id," + PLAN_HEADER,
+        "LOT-A,Front,5,2,0\nLOT-A,Back,5,1,0\n",
+    )
+    design = write_csv(
+        tmp_path, "preset.csv",
+        DESIGN_HEADER.rstrip() + ",Lot_ID\n" if design_has_lot else DESIGN_HEADER,
+        "Back,5,1,LOT-A\nFront,5,2,LOT-A\n" if design_has_lot else "Back,5,1\nFront,5,2\n",
+    )
+
+    assert cli.main(["audit", str(plan), "--design", str(design)]) == 0
+    assert "Inspected: 3 of 10 units" in capsys.readouterr().out
+
+
+def test_compare_reports_matching_strata_counts_without_claiming_lot_identity(tmp_path):
+    header = "lot_id," + PLAN_HEADER
+    primary = write_csv(tmp_path, "a.csv", header, "RCV-A,Returns,100,40,0\n")
+    comparison = write_csv(tmp_path, "b.csv", header, "RCV-B,Returns,100,50,0\n")
+    report = tmp_path / "comparison.html"
+
+    assert cli.main([
+        "compare", str(primary), str(comparison), "--alpha", "0.05",
+        "--tolerance-count", "5", "--report", str(report),
+    ]) == 0
+    html = report.read_text(encoding="utf-8")
+    assert "Both inputs have the same strata and population counts. 95% nominal confidence." in html
+    assert "Both plans cover the same lot." not in html
+
+
+@pytest.mark.parametrize(
     ("rows", "detail"),
     [
         ("Front,6,2\nBack,4,1\n", "'Front', column 'population': 5 in the first input, 6 in the second"),

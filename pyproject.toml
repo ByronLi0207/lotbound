@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "lotbound"
 version = "0.3.0"
-description = "Exact zero-finding bounds for stratified finite-lot inspections."
+description = "Plan warehouse spot checks and calculate an upper limit on defects after finding none."
 readme = "README.md"
 requires-python = ">=3.9"
 license = "MIT"

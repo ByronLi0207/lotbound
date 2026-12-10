@@ -10,6 +10,7 @@ from lotbound.exchange import (
     read_certificate,
     read_design,
     read_design_file,
+    read_observations_file,
     read_plan,
     read_plan_file,
 )
@@ -74,6 +75,19 @@ def test_reading_file_preserves_csv_normalization(tmp_path):
     text = HEADER + '" North, loading ",10, 2,0\n\nStaging,25,0,0\n'
     path.write_bytes(text.replace("\n", "\r\n").encode("utf-8-sig"))
     assert read_plan_file(path) == (Stratum("North, loading", 10, 2), Stratum("Staging", 25, 0))
+
+
+def test_observations_reject_decimal_comma_as_sample_count(tmp_path):
+    path = tmp_path / "dec.csv"
+    path.write_text(HEADER + 'Dock,10000,"0,200",0\n', encoding="utf-8")
+
+    with pytest.raises(ValueError) as error:
+        read_observations_file(path)
+
+    message = str(error.value)
+    assert f"{path}: CSV line 2, column 3 ('sample')" in message
+    assert "integer" in message
+    assert "Use digits without commas" in message
 
 
 def test_design_can_read_a_bom_and_quoted_fields_from_a_text_stream():

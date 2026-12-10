@@ -433,7 +433,7 @@ def render_report(
     heading = "Zero exceptions found in both plans" if compared else "Zero exceptions found"
     context = f"{confidence} nominal confidence."
     if compared:
-        context = f"Both plans cover the same lot. {context}"
+        context = f"Both inputs have the same strata and population counts. {context}"
     tolerance_intro = ""
     comparison_verdicts = ""
     if tolerance is not None:
