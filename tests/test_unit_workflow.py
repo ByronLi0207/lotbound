@@ -149,6 +149,19 @@ def test_dirty_csv_exports_preserve_ids_and_roll_up_findings(tmp_path, capsys):
     assert capsys.readouterr().out.startswith("Exceptions found.")
 
 
+def test_tally_uses_singular_exception_for_one_finding(tmp_path, capsys):
+    design = write_csv(tmp_path, "design.csv", "stratum,population,sample\nFront,3,2\n")
+    checklist = write_csv(
+        tmp_path, "checklist.csv", "lot_id,stratum,unit_id\nLot,Front,A\nLot,Front,B\n",
+    )
+    results = write_csv(tmp_path, "results.csv", "unit_id,result\nA,exception\nB,ok\n")
+
+    assert tally(checklist, results, design, tmp_path / "observations.csv", "--details") == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert "Inspection reconciled for lot Lot: 2 units checked, 1 exception." in lines
+    assert "  Front: 2 of 3 checked, 1 exception" in lines
+
+
 def test_draw_is_reproducible_when_exports_are_reordered_and_seed_matters(tmp_path):
     header = "lot_id,stratum,unit_id\n"
     rows = [f"L-042,{group},{group}-{number:02}\n" for group in ("A", "B") for number in range(12)]

@@ -37,6 +37,13 @@ def test_demo_creates_two_checkable_certificates_and_offline_report(tmp_path, ca
             assert allocation["Returns"] == 776
 
 
+def test_audit_shows_sample_and_population_after_positive_findings(tmp_path, capsys):
+    plan = plan_file(tmp_path, 'Front,"1,250",57,1\nBack,317,1,1\n')
+
+    assert main(["audit", str(plan), "--tolerance-count", "78"]) == 1
+    assert "Inspected: 58 of 1,567 units" in capsys.readouterr().out.splitlines()
+
+
 def test_audit_help_names_observations_and_required_columns(capsys):
     with pytest.raises(SystemExit) as exc:
         main(["audit", "--help"])

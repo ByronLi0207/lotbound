@@ -54,6 +54,7 @@ Run these from the repository root. Use a new path for each checklist, tally CSV
 
 The [guide](docs/guide.md) has full examples and output options.
 See the [Python API](docs/python-api.md) for library use and the [method notes](docs/method.md) for the derivation and independent R checks.
+See the [SECOM line-test case](docs/case-secom.md) for a spot check with real manufacturing records.
 
 ## Input files
 

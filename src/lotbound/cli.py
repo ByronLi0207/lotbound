@@ -379,12 +379,14 @@ def _tally_file(args: argparse.Namespace) -> None:
     lot_label = f" for lot {lot}" if lot is not None else ""
     if findings:
         print("Exceptions found. Follow your inspection procedure.")
-    print(f"Inspection reconciled{lot_label}: {inspected:,} units checked, {findings:,} exceptions.")
+    finding_label = "exception" if findings == 1 else "exceptions"
+    print(f"Inspection reconciled{lot_label}: {inspected:,} units checked, {findings:,} {finding_label}.")
     print(f"Inspection counts written to {args.output}.")
     if args.details:
         print("Results by stratum:")
         for name, population, sample, exceptions in rows:
-            print(f"  {name}: {sample:,} of {population:,} checked, {exceptions:,} exceptions")
+            exception_label = "exception" if exceptions == 1 else "exceptions"
+            print(f"  {name}: {sample:,} of {population:,} checked, {exceptions:,} {exception_label}")
 
 
 def _summary(
@@ -443,10 +445,11 @@ def _audit_file(args: argparse.Namespace) -> int:
     if tolerance is not None:
         validate_tolerance(tolerance, population)
     if findings:
+        sample = sum(item.sample for item in plan)
         if args.json_output:
             print(json.dumps({
                 "population": population,
-                "sample": sum(item.sample for item in plan),
+                "sample": sample,
                 "observed_exceptions": findings,
                 "alpha": _exact_fraction(args.alpha),
                 "upper_bound": None,
@@ -458,6 +461,7 @@ def _audit_file(args: argparse.Namespace) -> int:
             }))
         else:
             print("Exceptions found. Follow your inspection procedure.")
+            print(f"Inspected: {sample:,} of {population:,} units")
             print(f"Recorded exceptions: {findings:,}. Review {args.plan} with the inspection record.")
         return 1
     result = audit(plan, args.alpha)
