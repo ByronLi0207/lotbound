@@ -117,6 +117,13 @@ Open build/warehouse-audit/report.html.
 
 The output directory contains `report.html` and `certificate.json`.
 
+With `--design`, an observations CSV declaring the same `lot_id` on every row puts that ID in the HTML title and report body. If the design also declares a lot ID, it must match the observations.
+
+```sh
+lotbound audit examples/observations-with-lot.csv --design examples/design.csv \
+  --tolerance-count 4 --output-dir build/receipt-audit
+```
+
 ### Verify a warehouse certificate
 
 [Publish the warehouse audit](#publish-a-warehouse-audit) first. Check its certificate against the inspection counts and the preset threshold and limit.
@@ -197,6 +204,16 @@ Minimum sample: 4 of 10 units for a limit of 4 exceptions.
 Review the planned sample counts in build/frame-design.csv.
 ```
 
+Use the same `--frame-columns` mapping for `plan --from-frame` and `draw` when the frame export uses other headers. Each mapping applies only when its standard header is absent.
+
+```sh
+columns='lot_id=Job Number,stratum=Production Line,unit_id=Bundle Barcode'
+lotbound plan examples/bindery-frame.csv --from-frame --frame-columns "$columns" \
+  --tolerance-count 1 --design-out build/bindery-design.csv
+lotbound draw examples/bindery-frame.csv build/bindery-design.csv --frame-columns "$columns" \
+  --seed 51 --keep-column 'Staging Bay' --output build/bindery-checklist.csv
+```
+
 ### Check the warehouse design
 
 Check the design before drawing the sample.
@@ -272,7 +289,7 @@ Run `lotbound draw --help` to see the required frame, design, seed, and output p
 
 ```text
 usage: lotbound draw [-h] --seed SEED --output OUTPUT [--keep-column HEADER]
-                     [--details]
+                     [--details] [--frame-columns FIELD=HEADER,...]
                      frame design
 ```
 
@@ -373,6 +390,13 @@ Use a fresh `.html` output path for a report with the source file names, inspect
 Use the same preset `--alpha` for all receipts. The command checks the counts and assumes the inspections were reconciled against their fixed designs. It lists exceptions first, followed by insufficient evidence and inspections with no units checked. The basic handoff always includes `Upper Bound (ea)`. It leaves the cell blank for inspections with exceptions or inspections still pending. A written handoff exits 0 with or without findings.
 
 Use `--receiving-details` to show the lot size and inspection date on each row. With these details on, `weekly` leaves out `Upper Bound (ea)` if none of the inspections has a bound.
+
+Use `weekly --day-first` when the inspection records use `D/M/YYYY` throughout their year-last dates. Year-first dates remain valid, and the handoff displays ISO dates.
+
+```sh
+lotbound weekly examples/receiving-week-records-day-first.csv examples/receiving-week-counts.csv \
+  --day-first --receiving-details --output build/receiving-week-day-first.csv
+```
 
 ## Reconcile weekly receiving exports
 

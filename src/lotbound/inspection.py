@@ -40,23 +40,28 @@ def read_receipt_details(path: Path, lot: Optional[str]) -> dict[str, str]:
     return values
 
 
-def inspection_date(row: CsvRow) -> str:
+def inspection_date(row: CsvRow, *, day_first: bool = False) -> str:
     value = row["inspection date"]
-    for pattern in ("%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y"):
+    local_pattern = "%d/%m/%Y" if day_first else "%m/%d/%Y"
+    patterns = ("%Y-%m-%d", "%Y/%m/%d", local_pattern)
+    if day_first and (not value.isascii() or any(character.isspace() for character in value)):
+        patterns = ()
+    for pattern in patterns:
         try:
             return datetime.strptime(value, pattern).date().isoformat()
         except ValueError:
             continue
-    raise ValueError(
-        f"{row.location('inspection date')}: Enter a valid date as YYYY-MM-DD, YYYY/MM/DD, "
-        f"or month-first M/D/YYYY (received {value!r}). "
-        "For day-first exports, convert the entire date column to YYYY-MM-DD."
-    )
+    local_format = "day-first D/M/YYYY" if day_first else "month-first M/D/YYYY"
+    message = f"Enter a valid date as YYYY-MM-DD, YYYY/MM/DD, or {local_format} (received {value!r})."
+    if not day_first:
+        message += " For day-first exports, convert the entire date column to YYYY-MM-DD."
+    raise ValueError(f"{row.location('inspection date')}: {message}")
 
 
 def _read_lot_units(
     path: Path, design: Optional[Path] = None, count_column: str = "population", *,
     keep_columns: tuple[str, ...] = (),
+    frame_columns: Optional[dict[str, str]] = None,
 ) -> tuple[tuple[Stratum, ...], Optional[str], dict[str, tuple[str, CsvLocation, tuple[str, ...]]]]:
     strata = ()
     expected = {}
@@ -66,7 +71,9 @@ def _read_lot_units(
     lot_id = None
     units = {}
     counts: Counter[str] = Counter()
-    for row in read_unit_rows(path, UNIT_COLUMNS + keep_columns, preserve_fields=keep_columns):
+    for row in read_unit_rows(
+        path, UNIT_COLUMNS + keep_columns, preserve_fields=keep_columns, fallback_headers=frame_columns,
+    ):
         lot, stratum, unit = (row[name] for name in UNIT_COLUMNS)
         for name, value in (("lot_id", lot), ("unit_id", unit)):
             if not value.isprintable():
@@ -112,9 +119,9 @@ def _read_lot_units(
     return strata, lot_id, units
 
 
-def read_frame_populations(frame: Path) -> tuple[Stratum, ...]:
+def read_frame_populations(frame: Path, *, columns: Optional[dict[str, str]] = None) -> tuple[Stratum, ...]:
     """Count one row per unique unit in a complete, single-lot frame."""
-    _, _, units = _read_lot_units(frame)
+    _, _, units = _read_lot_units(frame, frame_columns=columns)
     if not units:
         raise ValueError(f"{frame}: Add at least one unit below the frame header.")
     populations = Counter(stratum for stratum, _, _ in units.values())
@@ -138,8 +145,9 @@ def _sample_units(ids: list[str], count: int, rng: Random) -> Iterator[str]:
 
 def draw_checklist(
     frame: Path, design: Path, seed: int, *, keep_columns: tuple[str, ...] = (),
+    frame_columns: Optional[dict[str, str]] = None,
 ) -> tuple[str, int, list[tuple[str, int]], Iterator[tuple[str, ...]]]:
-    strata, lot_id, units = _read_lot_units(frame, design, keep_columns=keep_columns)
+    strata, lot_id, units = _read_lot_units(frame, design, keep_columns=keep_columns, frame_columns=frame_columns)
     assert lot_id is not None  # A validated design has a positive population.
     by_stratum: dict[str, list[str]] = {s.name: [] for s in strata}
     for unit, (stratum, _, _) in units.items():

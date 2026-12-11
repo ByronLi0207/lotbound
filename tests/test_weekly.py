@@ -199,6 +199,59 @@ def test_weekly_receiving_details_add_date_and_full_lot_size(tmp_path):
     ]
 
 
+def test_weekly_reads_day_first_inspection_dates_on_request(tmp_path):
+    args, output = make_inputs(
+        tmp_path,
+        RECORDS + "01,02,Seal seating,30/11/2026,mm,1\n"
+        "02,03,Seal seating,10/12/2026,mm,1\n"
+        "03,04,Seal seating,2026/12/11,mm,1\n",
+        COUNTS + "01,P1,2,2,0\n02,P2,2,2,0\n03,P3,2,2,0\n",
+    )
+    assert main([*args, "--day-first", "--receiving-details"]) == 0
+    rows = read_handoff(output, DETAIL_HEADER)
+    assert [(row[0], row[3]) for row in rows] == [
+        ("01", "2026-11-30"), ("02", "2026-12-10"), ("03", "2026-12-11"),
+    ]
+
+
+@pytest.mark.parametrize(("date", "normalized"), [
+    ("29/2/2024", "2024-02-29"),
+    ("9/2/2024", "2024-02-09"),
+])
+def test_weekly_day_first_accepts_single_utf8_receipt_with_crlf(tmp_path, date, normalized):
+    receipt = "R\u00c9-01"
+    args, output = make_inputs(
+        tmp_path,
+        (RECORDS + f"{receipt},00482,Seal seating,{date},mm,1\n").replace("\n", "\r\n"),
+        (COUNTS + f'{receipt},P1,"1,250.00","1,250",0\n').replace("\n", "\r\n"),
+    )
+    assert main([*args, "--day-first", "--receiving-details"]) == 0
+    assert read_handoff(output, DETAIL_HEADER) == [
+        [receipt, "00482", "Seal seating", normalized, "Supports the exception limit", "1250", "1250", "0", "1", "0"],
+    ]
+
+
+@pytest.mark.parametrize(("date", "population", "error"), [
+    ("12/30/2026", "2", "day-first D/M/YYYY"),
+    ("29/2/2026", "2", "day-first D/M/YYYY"),
+    ("", "2", "missing field"),
+    ("1\u0662/02/2026", "2", "day-first D/M/YYYY"),
+    ("01/02/2\uff102\uff16", "2", "day-first D/M/YYYY"),
+    ("2026/12/ 1", "2", "day-first D/M/YYYY"),
+    ("9/2/2026", '"1.250,00"', "Use a point for decimals"),
+])
+def test_weekly_day_first_rejects_invalid_input_without_writing(tmp_path, capsys, date, population, error):
+    args, output = make_inputs(
+        tmp_path, RECORDS + f"01,02,Seal seating,{date},mm,1\n",
+        COUNTS + f"01,P1,{population},2,0\n",
+    )
+    with pytest.raises(SystemExit) as exc:
+        main([*args, "--day-first", "--receiving-details"])
+    assert exc.value.code == 2
+    assert error in capsys.readouterr().err
+    assert not output.exists()
+
+
 def test_weekly_joins_order_line_and_inspection_item_without_changing_ids(tmp_path, capsys):
     args, output = make_inputs(
         tmp_path,

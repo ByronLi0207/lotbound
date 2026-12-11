@@ -1,0 +1,5 @@
+Job Number,Production Line,Bundle Barcode,Staging Bay
+PRINT-DEMO,Perfect bind,010001,Bay P-1
+PRINT-DEMO,Perfect bind,010002,Bay P-1
+PRINT-DEMO,Saddle stitch,020001,Bay S-1
+PRINT-DEMO,Saddle stitch,020002,Bay S-1

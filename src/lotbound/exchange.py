@@ -196,6 +196,7 @@ def read_unit_rows(
     header_locations: Optional[dict[str, CsvLocation]] = None,
     extra_headers: Optional[dict[str, str]] = None,
     preserve_fields: tuple[str, ...] = (),
+    fallback_headers: Optional[dict[str, str]] = None,
 ) -> Iterator[CsvRow]:
     """Stream named fields and their locations. Collect extra columns on request."""
     with path.open("r", encoding="utf-8-sig", errors="surrogateescape", newline="") as stream:
@@ -232,6 +233,30 @@ def read_unit_rows(
                                 "duplicate header. Give each column a unique name."
                             )
                         columns[name] = index
+                    if fallback_headers:
+                        # A raw copy may share a source with a semantic field.
+                        occupied = {
+                            columns[name]: name for name in (*required, *optional)
+                            if name in columns and name not in preserve_fields
+                        }
+                        selected = {}
+                        for name, source in fallback_headers.items():
+                            if name in columns:
+                                continue
+                            index = columns.get(source.casefold())
+                            if index is None:
+                                raise ValueError(
+                                    f"{path}: CSV header at line {line}: mapped header {source!r} "
+                                    f"for {name!r} was not found. Use an existing CSV header."
+                                )
+                            if index in occupied:
+                                raise ValueError(
+                                    f"{CsvLocation(path, line, index + 1, row[index].strip())}: "
+                                    f"already used for {occupied[index]!r}. Use a separate column for {name!r}."
+                                )
+                            selected[name] = index
+                            occupied[index] = name
+                        columns.update(selected)
                     missing = [name for name in required if name not in columns]
                     if missing:
                         expected = []
@@ -524,9 +549,11 @@ def read_observations_file(
 
 def read_audit_inputs(
     observations_path: Path, design_path: Path, *, observation_columns: Optional[_ObservationColumns] = None,
+    observed_lot: Optional[_LotColumn] = None,
 ) -> tuple[tuple[Stratum, ...], int, tuple[Stratum, ...]]:
     """Read paired audit inputs and check any declared lot IDs."""
-    observed_lot = _LotColumn(observations_path)
+    if observed_lot is None:
+        observed_lot = _LotColumn(observations_path)
     design_lot = _LotColumn(design_path)
     plan, findings = read_observations_file(observations_path, lot=observed_lot,
                                             observation_columns=observation_columns)

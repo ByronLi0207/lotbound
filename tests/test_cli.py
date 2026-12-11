@@ -146,6 +146,74 @@ def test_lot_id_can_supply_a_stratum_when_no_design_uses_it(tmp_path, capsys):
     assert "already used for 'lot_id'. Use a separate column for 'stratum'." in error
 
 
+def test_audit_bundle_report_identifies_matching_lot_ids(tmp_path):
+    reports = {}
+    certificates = []
+    for lot in ("STOP-W51-R2", "STOP-W51-R3"):
+        observations = plan_file(
+            tmp_path, f"{lot},Sheltered,5,4,0\n{lot},Open,5,1,0\n",
+            "lot_id," + HEADER, filename=f"{lot}-observations.csv",
+        )
+        design = plan_file(
+            tmp_path, f"{lot},Open,5,1\n{lot},Sheltered,5,4\n",
+            "lot_id,stratum,population,sample\n", filename=f"{lot}-design.csv",
+        )
+        bundle = tmp_path / lot
+        assert main(["audit", str(observations), "--design", str(design), "--output-dir", str(bundle)]) == 0
+        reports[lot] = (bundle / "report.html").read_text(encoding="utf-8")
+        certificates.append((bundle / "certificate.json").read_bytes())
+
+    for lot, report in reports.items():
+        assert f"<title>LotBound | Zero-exception audit | {lot}</title>" in report
+        assert f"<p>Lot ID: <bdi>{lot}</bdi></p>" in report
+    assert certificates[0] == certificates[1]
+
+
+def test_audit_report_escapes_the_standard_lot_id_in_a_single_row_export(tmp_path):
+    observations = tmp_path / "observations.csv"
+    observations.write_bytes((
+        "Batch,lot_id,stratum,population,sample,exceptions\r\n"
+        'Wrong batch,"001.234,00 Bayfront \u2013 Route <stop>&",East,1,1,0\r\n'
+    ).encode("utf-8-sig"))
+    design = plan_file(tmp_path, "East,1,1\n", "stratum,population,sample\n", filename="design.csv")
+    report = tmp_path / "report.html"
+    assert main(["audit", str(observations), "--design", str(design), "--report", str(report)]) == 0
+    html = report.read_text(encoding="utf-8")
+    escaped_lot = "001.234,00 Bayfront \u2013 Route &lt;stop&gt;&amp;"
+    assert f"<title>LotBound | Zero-exception audit | {escaped_lot}</title>" in html
+    assert f"<p>Lot ID: <bdi>{escaped_lot}</bdi></p>" in html
+    assert "Wrong batch" not in html and "<stop>" not in html
+
+
+@pytest.mark.parametrize(("row", "design_lot", "error"), [
+    (",East,1,1,0\n", "W51", "missing lot ID"),
+    ("OTHER,East,1,1,0\n", "W51", "Use the observations and design for the same lot"),
+    ('W51,East,"1.234,00",1,0\n', "W51", "population"),
+    ('"W51\nR2",East,1,1,0\n', '"W51\nR2"', "Enter a lot ID using printable characters"),
+])
+def test_audit_never_publishes_a_report_for_invalid_lot_data(tmp_path, capsys, row, design_lot, error):
+    observations = plan_file(tmp_path, row, "lot_id," + HEADER, filename="observations.csv")
+    design = plan_file(
+        tmp_path, f"{design_lot},East,1,1\n", "lot_id,stratum,population,sample\n", filename="design.csv",
+    )
+    output = tmp_path / "bundle"
+    with pytest.raises(SystemExit) as exc:
+        main(["audit", str(observations), "--design", str(design), "--output-dir", str(output)])
+    assert exc.value.code == 2
+    assert error in capsys.readouterr().err
+    assert not output.exists()
+
+
+def test_audit_report_does_not_use_the_design_id_for_unnamed_observations(tmp_path):
+    observations = plan_file(tmp_path, "East,1,1,0\n")
+    design = plan_file(tmp_path, "W51,East,1,1\n", "lot_id,stratum,population,sample\n", filename="design.csv")
+    report = tmp_path / "report.html"
+    assert main(["audit", str(observations), "--design", str(design), "--report", str(report)]) == 0
+    html = report.read_text(encoding="utf-8")
+    assert "<title>LotBound | Zero-exception audit</title>" in html
+    assert "W51" not in html
+
+
 def test_audit_binds_certificate_to_the_csv_when_requested(tmp_path, capsys):
     plan = plan_file(tmp_path, "Front,5,4,0\nBack,5,1,0\n")
     certificate = tmp_path / "audit.json"

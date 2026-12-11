@@ -382,8 +382,9 @@ def render_report(
     primary_label: Optional[str] = None,
     comparison_label: Optional[str] = None,
     archive: Optional[ArchiveRecord] = None,
+    lot_id: Optional[str] = None,
 ) -> str:
-    """Render an audit with optional comparison, reference, or inspection record."""
+    """Render an audit with optional comparison, reference, inspection record, or lot ID."""
     compared = comparison is not None
     default_primary, default_comparison = (
         ("Uneven", "Proportional") if synthetic else ("Primary", "Comparison")
@@ -495,9 +496,14 @@ def render_report(
     )
     page_title = "LotBound | Zero-exception audit"
     inspection = ""
+    lot_line = ""
     if archive is not None:
         page_title += f" | {escape(archive.receipt_no)}"
         inspection = _inspection_record(archive)
+    elif lot_id is not None:
+        safe_lot = escape(lot_id)
+        page_title += f" | {safe_lot}"
+        lot_line = f"\n      <p>Lot ID: <bdi>{safe_lot}</bdi></p>"
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -511,7 +517,7 @@ def render_report(
   <main>
     <header>LotBound</header>
     <div class="intro">
-      <h1>{heading}</h1>
+      <h1>{heading}</h1>{lot_line}
       {tolerance_intro}
       <p>{synthetic_label}{context}</p>
     </div>

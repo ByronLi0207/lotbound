@@ -1,0 +1,4 @@
+GRN,SKU,Inspection Item,Inspection Date,Measurement Unit,Exception Limit (ea)
+DEMO-RCV-101,DEMO-CON-01,Connector pin height,8/12/2026,mm,3
+DEMO-RCV-102,DEMO-CON-02,Connector pin height,9/12/2026,mm,3
+DEMO-RCV-103,DEMO-CON-03,Connector pin height,10/12/2026,mm,3

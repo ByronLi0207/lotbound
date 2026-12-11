@@ -201,6 +201,7 @@ def weekly_handoff(
     records_path: Path, counts_path: Path, alpha: Fraction, *, receiving_details: bool = False,
     exports: Optional[_WeeklyExports] = None,
     review_samples: frozenset[_InspectionKey] = frozenset(),
+    day_first: bool = False,
 ) -> tuple[str, list[tuple[str, str]], tuple[str, ...], list[tuple[object, ...]]]:
     """Join weekly inputs on their inspection keys and order the handoff by decision."""
     records: dict[_InspectionKey, CsvRow] = {}
@@ -226,7 +227,7 @@ def weekly_handoff(
         for field in (_RECEIPT, "part no", _ITEM, "measurement unit"):
             if not row[field].isprintable():
                 raise ValueError(f"{row.location(field)}: Enter a value using printable characters.")
-        dates[key] = inspection_date(row)
+        dates[key] = inspection_date(row, day_first=day_first)
         records[key] = row
     if not records:
         raise ValueError(f"{records_path}: Add at least one inspection record below the CSV header.")

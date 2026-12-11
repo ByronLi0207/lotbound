@@ -8,6 +8,7 @@ import os
 import re
 from contextlib import ExitStack
 from fractions import Fraction
+from functools import partial
 from hashlib import sha256
 from importlib.resources import files
 from io import StringIO
@@ -23,7 +24,7 @@ from .core import (
 )
 from .display import configure_console_output, largest_exception_allocation, nominal_percent, percent, risk_relation
 from .exchange import (
-    ARCHIVE_LABELS, ArchiveRecord, _CERTIFICATE_BYTES, _ObservationColumns, _read_text, certificate_text,
+    ARCHIVE_LABELS, ArchiveRecord, _CERTIFICATE_BYTES, _LotColumn, _ObservationColumns, _read_text, certificate_text,
     read_audit_inputs, read_audit_record, read_design_file, read_observations_file,
     read_plan, read_plan_file, read_population_file,
 )
@@ -59,10 +60,11 @@ def _tolerance_count(value: str) -> int:
     return int(value)
 
 
-def _column_mapping(value: str) -> dict[str, str]:
+def _column_mapping(value: str, *, fields: tuple[str, ...] = OBSERVATION_COLUMNS) -> dict[str, str]:
+    field_list = f"{', '.join(fields[:-1])} or {fields[-1]}"
     syntax = (
-        "Use comma-separated field=header pairs for stratum, population, sample or exceptions. "
-        'Quote the entire pair for a header with a comma, for example "sample=Count, checked".'
+        f"Use comma-separated field=header pairs for {field_list}. "
+        f'Quote the entire pair for a header with a comma, for example "{fields[-2]}=Count, checked".'
     )
     try:
         pairs = next(csv.reader([value], skipinitialspace=True, strict=True))
@@ -74,7 +76,7 @@ def _column_mapping(value: str) -> dict[str, str]:
     for number, pair in enumerate(pairs, start=1):
         field, _, header = pair.partition("=")
         field, header = field.strip().casefold(), header.strip()
-        if field not in OBSERVATION_COLUMNS or not header:
+        if field not in fields or not header:
             raise argparse.ArgumentTypeError(f"Invalid mapping pair {number}. {syntax}")
         if field in mapping:
             raise argparse.ArgumentTypeError(f"Map {field!r} only once.")
@@ -329,8 +331,13 @@ def _assess_file(args: argparse.Namespace) -> None:
 
 
 def _plan_sample_file(args: argparse.Namespace) -> None:
-    read_populations = read_frame_populations if args.from_frame else read_population_file
-    result = plan_sample(read_populations(args.populations), args.tolerance_count, args.alpha)
+    if args.from_frame:
+        populations = read_frame_populations(args.populations, columns=args.frame_columns)
+    else:
+        if args.frame_columns:
+            raise ValueError("--frame-columns requires --from-frame for plan.")
+        populations = read_population_file(args.populations)
+    result = plan_sample(populations, args.tolerance_count, args.alpha)
     if args.design_out is not None:
         rows = ((s.name, s.population, s.sample) for s in result.strata)
         design = _workflow_csv(("stratum", "population", "sample"), rows)
@@ -363,7 +370,14 @@ def _workflow_csv(
     output = StringIO(newline="")
     writer = csv.writer(output, lineterminator=lineterminator)
     writer.writerow(header)
-    writer.writerows(rows)
+    if lineterminator == "\n":
+        # Python 3.9's writer otherwise leaves bare carriage returns unquoted.
+        quoted_writer = csv.writer(output, lineterminator=lineterminator, quoting=csv.QUOTE_ALL)
+        for row in rows:
+            row_writer = quoted_writer if any(isinstance(cell, str) and "\r" in cell for cell in row) else writer
+            row_writer.writerow(row)
+    else:
+        writer.writerows(rows)
     return output.getvalue()
 
 
@@ -396,7 +410,9 @@ def _draw_file(args: argparse.Namespace) -> None:
         raise ValueError("--keep-column requires a nonblank, printable CSV header.")
     if len(set(UNIT_COLUMNS + columns)) != len(UNIT_COLUMNS) + len(columns):
         raise ValueError("--keep-column requires distinct headers outside lot_id, stratum and unit_id.")
-    lot, population, counts, units = draw_checklist(args.frame, args.design, args.seed, keep_columns=columns)
+    lot, population, counts, units = draw_checklist(
+        args.frame, args.design, args.seed, keep_columns=columns, frame_columns=args.frame_columns,
+    )
     _write_outputs(
         [(args.output, _workflow_csv(UNIT_COLUMNS + column_labels, units))], protected=(args.frame, args.design),
         publish=lambda staged, path: _publish_new_workflow_csv(staged, path, "Checklist"),
@@ -478,10 +494,14 @@ def _audit_file(args: argparse.Namespace) -> int:
         raise ValueError("--output-dir cannot be combined with --certificate or --report.")
     columns = _ObservationColumns(args.columns or {})
     protected = (args.plan,)
+    observed_lot = None
     if args.design is None:
         plan, findings = read_observations_file(args.plan, observation_columns=columns)
     else:
-        plan, findings, design = read_audit_inputs(args.plan, args.design, observation_columns=columns)
+        observed_lot = _LotColumn(args.plan)
+        plan, findings, design = read_audit_inputs(
+            args.plan, args.design, observation_columns=columns, observed_lot=observed_lot,
+        )
         if set(plan) != set(design):
             detail = _plan_difference(plan, design, ("population", "sample"))
             raise ValueError(
@@ -516,11 +536,16 @@ def _audit_file(args: argparse.Namespace) -> int:
             print(f"Recorded exceptions: {findings:,}. Review {args.plan} with the inspection record.")
             _print_input_columns(columns.used)
         return 1
-    result = audit(plan, args.alpha)
     report_path = args.output_dir / "report.html" if args.output_dir else args.report
+    lot_id = None
+    if report_path is not None and observed_lot is not None and observed_lot.first is not None:
+        location, lot_id = observed_lot.first
+        if not lot_id.isprintable():
+            raise ValueError(f"{location}: Enter a lot ID using printable characters.")
+    result = audit(plan, args.alpha)
     if args.output_dir:
         certificate = certificate_text(result, tolerance)
-        report = render_report(result, tolerance=tolerance)
+        report = render_report(result, tolerance=tolerance, lot_id=lot_id)
         try:
             publish_audit_directory(args.output_dir, certificate, report)
         except FileExistsError as error:
@@ -534,7 +559,7 @@ def _audit_file(args: argparse.Namespace) -> int:
         if args.certificate:
             outputs.append((args.certificate, certificate_text(result, tolerance)))
         if args.report:
-            outputs.append((args.report, render_report(result, tolerance=tolerance)))
+            outputs.append((args.report, render_report(result, tolerance=tolerance, lot_id=lot_id)))
         _write_outputs(outputs, protected=protected)
     if args.json_output:
         print(json.dumps({**_summary_json(result, tolerance), **input_columns}))
@@ -650,7 +675,7 @@ def _weekly_file(args: argparse.Namespace) -> None:
         inputs = (args.records, counts_path)
     conclusion, metadata, columns, rows = weekly_handoff(
         args.records, counts_path, args.alpha, receiving_details=args.receiving_details, exports=exports,
-        review_samples=frozenset(serial_reviews),
+        review_samples=frozenset(serial_reviews), day_first=args.day_first,
     )
     unit_tables = None
     if exports is not None and exports.include_failures:
@@ -817,6 +842,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                       help="copy a named frame column into the checklist (repeatable)")
     draw.add_argument("--details", action="store_true", help="show the seed, generator and per-stratum counts")
     draw.set_defaults(handler=_draw_file)
+    for command in (planner, draw):
+        command.add_argument("--frame-columns", action=_StoreOnce, type=partial(_column_mapping, fields=UNIT_COLUMNS),
+                             metavar="FIELD=HEADER,...", help="map missing lot_id, stratum or unit_id frame headers")
     tally = commands.add_parser("tally", help="Match inspection results to a checklist and summarize them.")
     tally.add_argument("checklist", type=Path, help="checklist CSV from draw")
     tally.add_argument("results", type=Path, help="results CSV with unit_id, result and optional lot_id")
@@ -863,6 +891,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     weekly.add_argument("records", type=Path, help="CSV with inspection details and preset limits")
     weekly.add_argument("counts", type=Path, help="CSV with reconciled pallet counts")
     weekly.add_argument("--receiving-details", action="store_true", help="include lot size and inspection date")
+    weekly.add_argument("--day-first", action="store_true", help="read D/M/YYYY dates in the inspection records")
     weekly_exports = commands.add_parser("weekly-exports", help="Hand off receiving exports at the weekly cutoff.")
     weekly_exports.add_argument("records", type=Path, help="CSV with inspection details and preset limits")
     weekly_exports.add_argument("wms", type=Path, help="WMS CSV with pallet quantities")
@@ -872,7 +901,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                                 help="compare the frozen serial CSV and include unit details in the handoff")
     weekly_exports.add_argument("--include-failures", action="store_true",
                                 help="include failed serials and their station measurements")
-    weekly_exports.set_defaults(receiving_details=False)
+    weekly_exports.set_defaults(receiving_details=False, day_first=False)
     for command in (weekly, weekly_exports):
         command.add_argument("--alpha", action=_StoreOnce, type=_decimal_alpha, default=DEFAULT_ALPHA,
                              help="shared preset risk threshold as an exact decimal (default: 0.05)")

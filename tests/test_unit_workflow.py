@@ -47,6 +47,118 @@ def test_plan_from_frame_uses_one_unit_per_row_and_feeds_draw(tmp_path):
     assert Counter(row["stratum"] for row in csv_records(checklist)[1]) == {"Maps": 2, "Posters": 2}
 
 
+@pytest.mark.parametrize("has_standard_stratum", [False, True])
+def test_plan_and_draw_use_mapped_bindery_frame_columns(tmp_path, has_standard_stratum):
+    header = ["Job Number", "Production Line", "Bundle Barcode", "Staging Bay"]
+    if has_standard_stratum:
+        header.append("stratum")
+    frame = tmp_path / "bindery-export.csv"
+    staging = {}
+    with frame.open("w", encoding="utf-8", newline="") as destination:
+        writer = csv.writer(destination)
+        writer.writerow(header)
+        for index, line in enumerate(("Saddle",) * 4 + ("Perfect",) * 4, 1):
+            barcode = f"{index:05}"
+            bay = f" Bay {index}, west "
+            staging[barcode] = (line, bay)
+            row = ["JOB-51", "Legacy line" if has_standard_stratum else line, barcode, bay]
+            if has_standard_stratum:
+                row.append(line)
+            writer.writerow(row)
+
+    design = tmp_path / "design.csv"
+    checklist = tmp_path / "checklist.csv"
+    mapping = ("--frame-columns", "lot_id=Job Number,stratum=Production Line,unit_id=Bundle Barcode")
+    assert main([
+        "plan", str(frame), "--from-frame", *mapping, "--tolerance-count", "3", "--design-out", str(design),
+    ]) == 0
+    assert {tuple(row.values()) for row in csv_records(design)[1]} == {
+        ("Saddle", "4", "2"), ("Perfect", "4", "2"),
+    }
+
+    assert draw(frame, design, checklist, 54, *mapping, "--keep-column", "Staging Bay") == 0
+    output_header, rows = csv_records(checklist)
+    assert output_header == ["lot_id", "stratum", "unit_id", "Staging Bay"]
+    assert Counter(row["stratum"] for row in rows) == {"Saddle": 2, "Perfect": 2}
+    assert {row["lot_id"] for row in rows} == {"JOB-51"}
+    assert all((row["stratum"], row["Staging Bay"]) == staging[row["unit_id"]] for row in rows)
+
+
+def test_mapped_frame_preserves_one_bom_crlf_record_and_barcode_text(tmp_path):
+    frame = write_csv(
+        tmp_path, "frame.csv", '\ufeffJob Number,"Line, cell",Bundle Barcode,Staging Bay\r\n'
+        'JOB-51,Finishing \u2014 Cell,"001.234,00",Rack 3\r\n',
+    )
+    design = tmp_path / "design.csv"
+    checklist = tmp_path / "checklist.csv"
+    mapping = ("--frame-columns", 'lot_id=Job Number,"stratum=Line, cell",unit_id=Bundle Barcode')
+    assert main([
+        "plan", str(frame), "--from-frame", *mapping, "--tolerance-count", "0", "--design-out", str(design),
+    ]) == 0
+    assert csv_records(design)[1] == [{"stratum": "Finishing \u2014 Cell", "population": "1", "sample": "1"}]
+    assert draw(frame, design, checklist, 54, *mapping, "--keep-column", "Staging Bay") == 0
+    assert csv_records(checklist)[1] == [{
+        "lot_id": "JOB-51", "stratum": "Finishing \u2014 Cell", "unit_id": "001.234,00", "Staging Bay": "Rack 3",
+    }]
+
+
+@pytest.mark.parametrize(("content", "mapping", "message"), [
+    (
+        "lot_id,Production Line,unit_id,Bundle Barcode\nJOB-51,Saddle,,00008\n",
+        "stratum=Production Line,unit_id=Bundle Barcode",
+        "column 3 ('unit_id'): missing field",
+    ),
+    (
+        "Job Number,Production Line,Bundle Barcode\nJOB-51,Saddle,00008\n",
+        "lot_id=Job Number,stratum=Production Line,unit_id=Job Number",
+        "already used for 'lot_id'",
+    ),
+    (
+        "lot_id,Production Line,Bundle Barcode\nJOB-51,Saddle,00008\n",
+        "stratum=Production Line,unit_id=lot_id",
+        "already used for 'lot_id'",
+    ),
+    (
+        "lot_id,Production Line,Bundle Barcode\nJOB-51,Saddle,00008\n",
+        "stratum=Production Line,unit_id=Missing Barcode",
+        "mapped header 'Missing Barcode' for 'unit_id' was not found",
+    ),
+])
+def test_frame_mapping_rejects_unusable_sources_without_output(tmp_path, capsys, content, mapping, message):
+    frame = write_csv(tmp_path, "frame.csv", content)
+    design = write_csv(tmp_path, "design.csv", "stratum,population,sample\nSaddle,1,1\n")
+    options = ("--frame-columns", mapping)
+    planned = tmp_path / "planned.csv"
+    checklist = tmp_path / "checklist.csv"
+    with pytest.raises(SystemExit) as error:
+        main(["plan", str(frame), "--from-frame", *options, "--tolerance-count", "0", "--design-out", str(planned)])
+    assert error.value.code == 2
+    assert message in capsys.readouterr().err
+    with pytest.raises(SystemExit) as error:
+        draw(frame, design, checklist, 54, *options)
+    assert error.value.code == 2
+    assert message in capsys.readouterr().err
+    assert not planned.exists() and not checklist.exists()
+
+
+@pytest.mark.parametrize(("keeper", "expected"), [
+    ("Bundle Barcode", "00008"),
+    ("Staging Bay", "Rack 2\rShelf 1"),
+])
+def test_draw_preserves_requested_frame_columns_with_mapping(tmp_path, keeper, expected):
+    frame = write_csv(
+        tmp_path, "frame.csv", 'lot_id,stratum,Bundle Barcode,Staging Bay\r\n'
+        'JOB-51,Saddle,00008,"Rack 2\rShelf 1"\r\n',
+    )
+    design = write_csv(tmp_path, "design.csv", "stratum,population,sample\nSaddle,1,1\n")
+    checklist = tmp_path / "checklist.csv"
+    assert draw(frame, design, checklist, 54, "--frame-columns", "unit_id=Bundle Barcode",
+                "--keep-column", keeper) == 0
+    assert csv_records(checklist) == (["lot_id", "stratum", "unit_id", keeper], [{
+        "lot_id": "JOB-51", "stratum": "Saddle", "unit_id": "00008", keeper: expected,
+    }])
+
+
 def test_draw_keeps_requested_columns_with_the_correct_units_and_tallies(tmp_path):
     frame = write_csv(
         tmp_path, "migration-frame.csv",
