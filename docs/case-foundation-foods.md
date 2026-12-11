@@ -2,7 +2,7 @@
 
 USDA FoodData Central's April 2021 Foundation Foods archive includes nutrient data for basic foods. Use the 195 `foundation_food` records in `food.csv` and group them by publication date. The ZIP is 1.9 MB. USDA publishes the data under CC0 1.0 and asks users to credit FoodData Central. [Archive](https://fdc.nal.usda.gov/download-datasets/) and [data use terms](https://fdc.nal.usda.gov/api-guide/).
 
-A nutrition data steward moving this catalog to a new database can check imported protein values against the USDA originals. Count a record as an exception if the import changes its value, including when a blank becomes zero. Set an example limit of 10 exceptions. If the lot is over that limit, cap the chance of missing them all at 5%.
+A nutrition data steward moving this catalog to a new database can check imported protein values against the USDA originals. Treat the 195 records in the imported catalog as one lot. Count a record as an exception if the import changes its value, including when a blank becomes zero. Set an example limit of 10 exceptions. If the lot is over that limit, cap the chance of missing them all at 5%.
 
 Follow the [installation instructions](../README.md#install) and run these commands in an empty directory. Plan A assigns 10 checks to each publication group. Plan B uses LotBound's smallest sample for the preset limit.
 

@@ -8,7 +8,11 @@ LotBound plans warehouse spot checks and calculates an upper bound on how many e
 
 Use Python 3.9 or newer. The package has no runtime dependencies.
 
+On macOS or Linux, create and activate a virtual environment before installing.
+
 ```sh
+python3 -m venv .venv
+. .venv/bin/activate
 pip install git+https://github.com/ByronLi0207/lotbound
 ```
 
