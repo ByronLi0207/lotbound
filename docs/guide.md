@@ -315,12 +315,6 @@ Follow the [receiving case](case-receiving.md) to prepare the checklist, [archiv
 
 Use one inspection record per receipt and one reconciled count row per pallet. The [inspection records](../examples/receiving-week-records.csv) and [pallet counts](../examples/receiving-week-counts.csv) below are synthetic.
 
-Run `lotbound weekly --help` to see the inputs and output options.
-
-```text
-usage: lotbound weekly [-h] [--alpha ALPHA] --output OUTPUT records counts
-```
-
 ```sh
 lotbound weekly examples/receiving-week-records.csv examples/receiving-week-counts.csv \
   --alpha 0.05 --output build/receiving-week.csv
@@ -334,7 +328,7 @@ Weekly handoff written to build/receiving-week.csv.
 The CSV starts with the table header. Counts are in units (ea).
 
 ```csv
-Receipt No,Part No,Inspection Item,Decision,Inspected,Exceptions,Exception Limit,Upper Bound (ea)
+Receipt No,Part No,Inspection Item,Decision,Inspected,Exceptions,Exception Limit (ea),Upper Bound (ea)
 DEMO-RCV-102,DEMO-CON-02,Connector pin height,Follow inspection procedure,6,2,3,
 DEMO-RCV-103,DEMO-CON-03,Connector pin height,Insufficient evidence for the exception limit,2,0,3,9
 DEMO-RCV-101,DEMO-CON-01,Connector pin height,Supports the exception limit,6,0,3,3

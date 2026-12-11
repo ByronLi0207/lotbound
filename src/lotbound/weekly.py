@@ -20,7 +20,7 @@ _PENDING = "Inspection pending"
 _SUPPORTS = "Supports the exception limit"
 _COLUMNS = (
     "Receipt No", "Part No", "Inspection Item", "Decision", "Inspected",
-    "Exceptions", "Exception Limit", "Upper Bound (ea)",
+    "Exceptions", "Exception Limit (ea)", "Upper Bound (ea)",
 )
 _ReceiptSummary = tuple[str, str, str, str, int, int, int, Optional[int]]
 

@@ -528,12 +528,12 @@ def _archive_file(args: argparse.Namespace) -> int:
     receipt_columns = [(key, label) for key, label in ARCHIVE_LABELS if key in receipt]
     header = (
         "Decision", *(label for _, label in receipt_columns),
-        "Lot Size (units)", "Inspected (units)", "Exceptions Found (units)", "Upper Bound (units)",
+        "Lot Size (units)", "Inspected (units)", "Upper Bound (units)",
         "Exception Limit (units)", "Nominal Confidence (%)",
     )
     summary_row = (
         _audit_verdict(result.upper.total, tolerance), *(receipt[key] for key, _ in receipt_columns),
-        population, inspected, findings, result.upper.total, tolerance,
+        population, inspected, result.upper.total, tolerance,
         nominal_percent(1 - result.alpha).removesuffix("%"),
     )
     summary = "\ufeff" + _workflow_csv(header, [summary_row], lineterminator="\r\n")

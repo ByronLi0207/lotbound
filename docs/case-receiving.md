@@ -67,6 +67,11 @@ Use one CSV row with `Receipt No`, `Part No`, `Inspection Item`, `Inspection Dat
 
 `archive` reconciles the checklist and results against the design. For zero findings, it writes three files together to a new directory. `summary.csv` has one row with the receipt details, decision, counts in units, and nominal confidence in percent. In Excel, import numeric-only identifiers as Text to keep leading zeros. `report.html` shows the upper bound and sample counts by group. `certificate.json` records the seed, checklist checksum, and source filenames.
 
+```csv
+Decision,Receipt No,Part No,Inspection Item,Inspection Date,Measurement Unit,Lot Size (units),Inspected (units),Upper Bound (units),Exception Limit (units),Nominal Confidence (%)
+Zero findings support the exception limit.,DEMO-RCV-001,DEMO-PCB-01,Connector pin height,2026-12-10,mm,12,6,3,3,95
+```
+
 Keep the source frame, design, checklist, raw measurements, and inspection record with the archive. The checklist SHA-256 identifies the exact CSV used. Repeat `draw` with the saved frame, design, and seed to confirm the selection.
 
 If `archive` reports exceptions and exits 1, follow your inspection procedure.

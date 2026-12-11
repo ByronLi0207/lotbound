@@ -16,7 +16,7 @@ RECORDS = "GRN,SKU,Inspection Item,Inspection Date,Measurement Unit,Exception Li
 COUNTS = "GRN,LPN,population,sample,exceptions\n"
 HEADER = [
     "Receipt No", "Part No", "Inspection Item", "Decision", "Inspected",
-    "Exceptions", "Exception Limit", "Upper Bound (ea)",
+    "Exceptions", "Exception Limit (ea)", "Upper Bound (ea)",
 ]
 
 
@@ -113,6 +113,7 @@ def test_weekly_html_is_one_file_and_escapes_inspection_names(tmp_path):
     assert "Count unit" in report
     assert "Measurement units" not in report
     assert "Supports the exception limit" in report
+    assert "Exception Limit (ea)" in report
     assert "Upper Bound (ea)" in report
 
 

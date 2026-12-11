@@ -62,7 +62,7 @@ def test_archive_reconciles_and_writes_matching_files(tmp_path, capsys, date):
         reader = csv.DictReader(source)
         assert reader.fieldnames == [
             "Decision", "Receipt No", "Part No", "Inspection Item", "Inspection Date",
-            "Measurement Unit", "Lot Size (units)", "Inspected (units)", "Exceptions Found (units)",
+            "Measurement Unit", "Lot Size (units)", "Inspected (units)",
             "Upper Bound (units)", "Exception Limit (units)", "Nominal Confidence (%)",
         ]
         row, = reader
@@ -74,7 +74,6 @@ def test_archive_reconciles_and_writes_matching_files(tmp_path, capsys, date):
     assert row["Measurement Unit"] == "mm"
     assert row["Lot Size (units)"] == "10"
     assert row["Inspected (units)"] == "5"
-    assert row["Exceptions Found (units)"] == "0"
     assert row["Upper Bound (units)"] == row["Exception Limit (units)"] == "4"
     assert row["Nominal Confidence (%)"] == "95"
     for label in ("Receipt No", "RCV-0007", "000482", "2026-12-10", "checklist.csv", "20261210"):
