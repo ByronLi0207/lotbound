@@ -3,7 +3,7 @@
 import csv
 import json
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import date
 from fractions import Fraction
 from io import StringIO
@@ -26,6 +26,10 @@ from .core import (
 _POPULATION_HEADER = ["stratum", "population"]
 _DESIGN_HEADER = [*_POPULATION_HEADER, "sample"]
 _PLAN_HEADER = [*_DESIGN_HEADER, "exceptions"]
+_WMS_OBSERVATION_HEADERS = {
+    "stratum": "Zone", "population": "On Hand Units", "sample": "Counted Units",
+    "exceptions": "Discrepancies",
+}
 _CSV_COUNT = re.compile(r"[+-]?(?:[0-9]{1,7}|[1-9][0-9]{0,2}(?:,[0-9]{3}){1,2})(?:\.[0-9]+)?")
 _CSV_BYTES = 128 * 1024
 _CERTIFICATE_BYTES = 2 * 1024 * 1024
@@ -115,6 +119,35 @@ class _DesignLocations:
 class _LotColumn:
     path: Path
     first: Optional[tuple[CsvLocation, str]] = None
+
+
+@dataclass
+class _ObservationColumns:
+    requested: dict[str, str]
+    used: dict[str, str] = field(default_factory=dict, init=False)
+
+    def select(self, header: list[str], columns: dict[str, int], line: int) -> dict[str, str]:
+        aliases = {}
+        occupied = {columns[name] for name in (*_PLAN_HEADER, "lot_id") if name in columns}
+        for name, default in _WMS_OBSERVATION_HEADERS.items():
+            if name in columns:
+                continue
+            source = self.requested.get(name, default)
+            index = columns.get(source.casefold())
+            if index is None:
+                if name in self.requested:
+                    raise ValueError(f"CSV header at line {line}: --columns mapped {name!r} to {source!r}, "
+                                     "which was not found.")
+                continue
+            if index in occupied:
+                raise ValueError(f"CSV header at line {line}: {source!r} is already used for another field. "
+                                 f"Use a separate column for {name!r}.")
+            columns[name] = index
+            occupied.add(index)
+            aliases[name] = header[index].strip()
+        if aliases:
+            self.used = {name: header[columns[name]].strip() for name in _PLAN_HEADER if name in columns}
+        return aliases
 
 
 def _track_record_lines(source: Iterator[str], record: list[str]) -> Iterator[str]:
@@ -257,6 +290,7 @@ def _read_strata_csv(
     stream: TextIO, required: list[str], observations: Optional[list[int]] = None,
     *, locations: Optional[_DesignLocations] = None, lot: Optional[_LotColumn] = None,
     missing_exceptions_hint: Optional[str] = None,
+    observation_columns: Optional[_ObservationColumns] = None,
 ) -> tuple[Stratum, ...]:
     source = iter(stream)
     first_line = next(source, "").removeprefix("\ufeff")
@@ -297,11 +331,14 @@ def _read_strata_csv(
                     "duplicate header. Give each column a unique name."
                 )
             columns[name] = index
+        aliases = observation_columns.select(header, columns, header_line) if observation_columns is not None else {}
         for name in required:
             if name not in columns:
                 fix = f"Add a {name!r} column."
                 if name == "exceptions" and missing_exceptions_hint is not None:
                     fix = missing_exceptions_hint
+                elif observation_columns is not None:
+                    fix = f"Use {name!r} or {_WMS_OBSERVATION_HEADERS[name]!r}, or pass --columns."
                 raise ValueError(
                     f"CSV header at line {header_line}, column {name!r}: "
                     f"missing required header. {fix}"
@@ -334,7 +371,7 @@ def _read_strata_csv(
                     if index >= len(row) or not row[index].strip():
                         instruction = "a stratum name" if name == "stratum" else "the recorded count"
                         raise ValueError(
-                            f"CSV line {line}, column {index + 1} ({name!r}): "
+                            f"CSV line {line}, column {index + 1} ({aliases.get(name, name)!r}): "
                             f"missing field. Enter {instruction}."
                         )
                     values[name] = row[index].strip()
@@ -351,7 +388,8 @@ def _read_strata_csv(
                             f"{where}: found lot {lot_id!r} after {first_id!r} on line {first_location.line}. "
                             "Use one lot ID throughout this file."
                         )
-                if len(row) < len(header) and required != _POPULATION_HEADER and locations is None:
+                if (len(row) < len(header) and required != _POPULATION_HEADER
+                        and locations is None and observation_columns is None):
                     index = len(row)
                     name = header[index].strip()
                     raise ValueError(
@@ -363,7 +401,8 @@ def _read_strata_csv(
                     count = values[name]
                     index = columns[name]
                     kind = "positive" if name == "population" else "nonnegative"
-                    expected = f"CSV line {line}, column {index + 1} ({name!r}): expected a {kind} integer."
+                    expected = (f"CSV line {line}, column {index + 1} ({aliases.get(name, name)!r}): "
+                                f"expected a {kind} integer.")
                     if _CSV_COUNT.fullmatch(count) is None:
                         raise ValueError(
                             f'{expected} Use digits without commas, or quote a grouped count like "1,250". '
@@ -382,7 +421,8 @@ def _read_strata_csv(
                     counts[name] = integer
                 findings = counts.get("exceptions", 0)
                 if findings:
-                    location = f"CSV line {line}, column {columns['exceptions'] + 1} ('exceptions')"
+                    label = aliases.get("exceptions", "exceptions")
+                    location = f"CSV line {line}, column {columns['exceptions'] + 1} ({label!r})"
                     if findings > counts["sample"]:
                         raise ValueError(f"{location}: exception count cannot exceed the sample count.")
                     if observations is None:
@@ -409,7 +449,8 @@ def _read_strata_csv(
         if error.previous_index is not None:
             detail += f" (first appeared on line {lines[error.previous_index]})"
         fix = " Correct the indicated field in the design CSV." if locations is not None else ""
-        raise ValueError(f"CSV line {line}, column {column} ({error.field!r}): {detail}.{fix}") from None
+        label = aliases.get(error.field, error.field)
+        raise ValueError(f"CSV line {line}, column {column} ({label!r}): {detail}.{fix}") from None
     except csv.Error as error:
         if locations is not None:
             raise _invalid_workflow_csv(record_line, record, error) from None
@@ -430,6 +471,7 @@ def _read_strata_file(
     path: Path, required: list[str], observations: Optional[list[int]] = None,
     *, locations: Optional[_DesignLocations] = None, lot: Optional[_LotColumn] = None,
     missing_exceptions_hint: Optional[str] = None,
+    observation_columns: Optional[_ObservationColumns] = None,
 ) -> tuple[Stratum, ...]:
     try:
         raw = _read_bytes(path, _CSV_BYTES)
@@ -437,7 +479,7 @@ def _read_strata_file(
         stream = StringIO(raw.decode("utf-8", errors=encoding_errors), newline="")
         return _read_strata_csv(
             stream, required, observations, locations=locations, lot=lot,
-            missing_exceptions_hint=missing_exceptions_hint,
+            missing_exceptions_hint=missing_exceptions_hint, observation_columns=observation_columns,
         )
     except UnicodeDecodeError as error:
         raise UnicodeDecodeError(
@@ -448,26 +490,32 @@ def _read_strata_file(
         raise ValueError(f"{path}: {error}") from error
 
 
-def read_plan_file(path: Path, *, missing_exceptions_hint: Optional[str] = None) -> tuple[Stratum, ...]:
-    return _read_strata_file(path, _PLAN_HEADER, missing_exceptions_hint=missing_exceptions_hint)
+def read_plan_file(
+    path: Path, *, missing_exceptions_hint: Optional[str] = None,
+    observation_columns: Optional[_ObservationColumns] = None,
+) -> tuple[Stratum, ...]:
+    return _read_strata_file(path, _PLAN_HEADER, missing_exceptions_hint=missing_exceptions_hint,
+                             observation_columns=observation_columns)
 
 
 def read_observations_file(
     path: Path, *, lot: Optional[_LotColumn] = None,
+    observation_columns: Optional[_ObservationColumns] = None,
 ) -> tuple[tuple[Stratum, ...], int]:
     """Read a validated inspection CSV and its total count of findings."""
     observations: list[int] = []
-    strata = _read_strata_file(path, _PLAN_HEADER, observations, lot=lot)
+    strata = _read_strata_file(path, _PLAN_HEADER, observations, lot=lot, observation_columns=observation_columns)
     return strata, sum(observations)
 
 
 def read_audit_inputs(
-    observations_path: Path, design_path: Path,
+    observations_path: Path, design_path: Path, *, observation_columns: Optional[_ObservationColumns] = None,
 ) -> tuple[tuple[Stratum, ...], int, tuple[Stratum, ...]]:
     """Read paired audit inputs and check any declared lot IDs."""
     observed_lot = _LotColumn(observations_path)
     design_lot = _LotColumn(design_path)
-    plan, findings = read_observations_file(observations_path, lot=observed_lot)
+    plan, findings = read_observations_file(observations_path, lot=observed_lot,
+                                            observation_columns=observation_columns)
     design = _read_strata_file(design_path, _DESIGN_HEADER, lot=design_lot)
     if observed_lot.first is not None and design_lot.first is not None:
         observed_location, observed_id = observed_lot.first

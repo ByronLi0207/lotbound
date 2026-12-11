@@ -53,6 +53,40 @@ def test_audit_help_names_observations_and_required_columns(capsys):
     assert HEADER.strip() in help_text
 
 
+def test_audit_maps_wms_headers_after_exact_matches(tmp_path, capsys):
+    export = tmp_path / "wms.csv"
+    export.write_bytes((
+        "Zone,On Hand Units,Counted Units,Discrepancies,Shift\r\n"
+        'Zone A,"1,200.00",19,0,Day\r\n'
+        "Zone B,1600,28,0,Night\r\n"
+        "Zone C,2050,48,0\r\n"
+    ).encode("utf-8-sig"))
+    certificate = tmp_path / "certificate.json"
+    assert main(["audit", str(export), "--certificate", str(certificate)]) == 0
+    stdout = capsys.readouterr().out
+    assert "Upper bound: 174" in stdout
+    assert "Inspected: 95 of 4,850 units" in stdout
+    assert "Input columns: stratum='Zone', population='On Hand Units', sample='Counted Units', " \
+           "exceptions='Discrepancies'." in stdout
+
+    export.write_text(
+        "Area,On Hand Units,Counted Units,Discrepancies,sample,Old Count\n"
+        "Zone A,1200,invalid,0,19,invalid\n"
+        "Zone B,1600,invalid,0,28,invalid\n"
+        "Zone C,2050,invalid,0,48,invalid\n",
+        encoding="utf-8",
+    )
+    mapping = ["--columns", "stratum=Area,sample=Old Count"]
+    assert main(["audit", str(export), *mapping, "--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["upper_bound"] == 174
+    assert result["input_columns"] == {
+        "stratum": "Area", "population": "On Hand Units", "sample": "sample", "exceptions": "Discrepancies",
+    }
+    assert main(["verify", str(certificate), "--plan", str(export), *mapping]) == 0
+    assert "sample='sample'" in capsys.readouterr().out
+
+
 def test_audit_binds_certificate_to_the_csv_when_requested(tmp_path, capsys):
     plan = plan_file(tmp_path, "Front,5,4,0\nBack,5,1,0\n")
     certificate = tmp_path / "audit.json"
@@ -120,6 +154,16 @@ def test_audit_sends_a_valid_positive_finding_to_inspection_procedure(tmp_path, 
     assert exc.value.code == 2
     assert "CSV line 3" in capsys.readouterr().err
     assert not output.exists()
+
+
+def test_audit_explains_missing_bound_after_positive_findings(tmp_path, capsys):
+    plan = plan_file(tmp_path, "Front,5,4,1\nBack,5,1,0\n")
+
+    assert main(["audit", str(plan)]) == 1
+    assert (
+        "No upper bound was computed. The exact method requires zero observed exceptions."
+        in capsys.readouterr().out.splitlines()
+    )
 
 
 @pytest.mark.parametrize("risk", ["0", "1", "-0.05", "NaN", ".0000000000001"])

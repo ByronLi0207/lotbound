@@ -23,7 +23,7 @@ from .core import (
 )
 from .display import largest_exception_allocation, nominal_percent, percent, risk_relation
 from .exchange import (
-    ARCHIVE_LABELS, ArchiveRecord, _CERTIFICATE_BYTES, _read_text, certificate_text,
+    ARCHIVE_LABELS, ArchiveRecord, _CERTIFICATE_BYTES, _ObservationColumns, _read_text, certificate_text,
     read_audit_inputs, read_audit_record, read_design_file, read_observations_file,
     read_plan, read_plan_file, read_population_file,
 )
@@ -57,6 +57,33 @@ def _tolerance_count(value: str) -> int:
     if re.fullmatch(r"[0-9]{1,7}", value) is None:
         raise argparse.ArgumentTypeError("Use a nonnegative integer count of up to seven digits.")
     return int(value)
+
+
+def _column_mapping(value: str) -> dict[str, str]:
+    try:
+        pairs = next(csv.reader([value], skipinitialspace=True, strict=True))
+    except csv.Error as error:
+        raise argparse.ArgumentTypeError(f"Invalid column mapping: {error}.") from None
+    if not pairs:
+        raise argparse.ArgumentTypeError("Supply at least one field=header mapping.")
+    mapping = {}
+    for pair in pairs:
+        field, _, header = pair.partition("=")
+        field, header = field.strip().casefold(), header.strip()
+        if field not in OBSERVATION_COLUMNS or not header:
+            raise argparse.ArgumentTypeError(
+                "Use comma-separated field=header pairs for stratum, population, sample or exceptions."
+            )
+        if field in mapping:
+            raise argparse.ArgumentTypeError(f"Map {field!r} only once.")
+        mapping[field] = header
+    return mapping
+
+
+def _print_input_columns(columns: dict[str, str]) -> None:
+    if columns:
+        mapping = ", ".join(f"{field}={header!r}" for field, header in columns.items())
+        print(f"Input columns: {mapping}.")
 
 
 def _verification_alpha(value: str) -> Fraction:
@@ -440,11 +467,12 @@ def _audit_file(args: argparse.Namespace) -> int:
     tolerance = args.tolerance_count
     if args.output_dir and (args.certificate or args.report):
         raise ValueError("--output-dir cannot be combined with --certificate or --report.")
+    columns = _ObservationColumns(args.columns or {})
     protected = (args.plan,)
     if args.design is None:
-        plan, findings = read_observations_file(args.plan)
+        plan, findings = read_observations_file(args.plan, observation_columns=columns)
     else:
-        plan, findings, design = read_audit_inputs(args.plan, args.design)
+        plan, findings, design = read_audit_inputs(args.plan, args.design, observation_columns=columns)
         if set(plan) != set(design):
             detail = _plan_difference(plan, design, ("population", "sample"))
             raise ValueError(
@@ -455,6 +483,7 @@ def _audit_file(args: argparse.Namespace) -> int:
     population = sum(item.population for item in plan)
     if tolerance is not None:
         validate_tolerance(tolerance, population)
+    input_columns = {"input_columns": columns.used} if columns.used else {}
     if findings:
         sample = sum(item.sample for item in plan)
         if args.json_output:
@@ -469,11 +498,14 @@ def _audit_file(args: argparse.Namespace) -> int:
                 "first_excluded_miss_probability": None,
                 "tolerance_count": tolerance,
                 "tolerance_met": None,
+                **input_columns,
             }))
         else:
             print("Exceptions found. Follow your inspection procedure.")
+            print("No upper bound was computed. The exact method requires zero observed exceptions.")
             print(f"Inspected: {sample:,} of {population:,} units")
             print(f"Recorded exceptions: {findings:,}. Review {args.plan} with the inspection record.")
+            _print_input_columns(columns.used)
         return 1
     result = audit(plan, args.alpha)
     report_path = args.output_dir / "report.html" if args.output_dir else args.report
@@ -496,10 +528,11 @@ def _audit_file(args: argparse.Namespace) -> int:
             outputs.append((args.report, render_report(result, tolerance=tolerance)))
         _write_outputs(outputs, protected=protected)
     if args.json_output:
-        print(json.dumps(_summary_json(result, tolerance)))
+        print(json.dumps({**_summary_json(result, tolerance), **input_columns}))
     else:
         next_step = f"Open {report_path}." if report_path else f"Review the inspection counts in {args.plan}."
         _summary(result, tolerance, details=args.details, next_step=next_step)
+        _print_input_columns(columns.used)
     return 0
 
 
@@ -674,6 +707,9 @@ def _compare_files(args: argparse.Namespace) -> None:
 
 
 def _verify_file(args: argparse.Namespace) -> None:
+    if args.columns is not None and args.plan is None:
+        raise ValueError("--columns requires --plan.")
+    columns = _ObservationColumns(args.columns or {})
     expected_alpha = _verification_alpha_file(args.alpha_file) if args.alpha_file else args.alpha
     tolerance = args.tolerance_count
     result, recorded_tolerance = read_audit_record(args.certificate)
@@ -687,7 +723,7 @@ def _verify_file(args: argparse.Namespace) -> None:
         raise ValueError(f"Certificate alpha {_risk_label(result.alpha)} "
                          f"differs from expected alpha {_risk_label(expected_alpha)}.")
     if args.plan:
-        plan = read_plan_file(args.plan)
+        plan = read_plan_file(args.plan, observation_columns=columns)
         if set(result.strata) != set(plan):
             detail = _plan_difference(result.strata, plan, ("population", "sample"))
             raise ValueError(
@@ -697,7 +733,8 @@ def _verify_file(args: argparse.Namespace) -> None:
     if tolerance is not None:
         validate_tolerance(tolerance, sum(item.population for item in result.strata))
     if args.json_output:
-        print(json.dumps({"certificate_valid": True, **_summary_json(result, tolerance)}))
+        input_columns = {"input_columns": columns.used} if columns.used else {}
+        print(json.dumps({"certificate_valid": True, **_summary_json(result, tolerance), **input_columns}))
         return
     upper = result.upper.total
     if tolerance is None:
@@ -707,6 +744,7 @@ def _verify_file(args: argparse.Namespace) -> None:
         print(f"Upper bound: {upper:,} | Limit: {tolerance:,}")
     if args.plan:
         print(f"Inspection counts match {args.plan}.")
+        _print_input_columns(columns.used)
     if args.details:
         print(f"Risk threshold (alpha): {_risk_label(result.alpha)}.")
 
@@ -837,6 +875,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     check = commands.add_parser("verify", help="Validate an exact JSON certificate.")
     check.add_argument("certificate", type=Path)
     check.add_argument("--plan", type=Path, help="verify that the certificate matches this CSV")
+    for command in (run, check):
+        command.add_argument("--columns", action=_StoreOnce, type=_column_mapping, metavar="FIELD=HEADER,...",
+                             help="map missing observation fields to CSV headers")
     alpha_source = check.add_mutually_exclusive_group()
     alpha_source.add_argument("--alpha", action=_StoreOnce, type=_verification_alpha,
                               help="expected exact risk threshold, as a decimal or fraction")

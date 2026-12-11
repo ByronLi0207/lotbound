@@ -558,6 +558,44 @@ Fill in each required field. Header order, case, and surrounding whitespace can 
 
 LotBound trims leading and trailing whitespace from stratum names before checking uniqueness. Enter zero in `exceptions` after a zero-finding inspection. Include each unsampled stratum with `sample` set to zero.
 
+### Audit a WMS export
+
+`audit` and `verify --plan` recognize `Zone`, `On Hand Units`, `Counted Units`, and `Discrepancies` when the corresponding standard headers are absent. Use `--columns` to specify other headers for missing fields and pass the same mapping when verifying a certificate against that export. When a mapping is used, the output lists the selected headers in `Input columns` or in `input_columns` with `--json`.
+
+```sh
+cat > wms-zero.csv <<'CSV'
+Zone,On Hand Units,Counted Units,Discrepancies
+Zone A,1200,19,0
+Zone B,1600,28,0
+Zone C,2050,48,0
+CSV
+lotbound audit wms-zero.csv --columns 'stratum=Zone,population=On Hand Units,sample=Counted Units,exceptions=Discrepancies'
+```
+
+```text
+Zero exceptions found.
+Upper bound: 174 (3.587629%) at 95% nominal confidence
+Inspected: 95 of 4,850 units
+One worst-case placement puts 139 exceptions in Zone A, where 19 of 1,200 units were inspected.
+Review the inspection counts in wms-zero.csv.
+Input columns: stratum='Zone', population='On Hand Units', sample='Counted Units', exceptions='Discrepancies'.
+```
+
+For an export with a recorded discrepancy, `audit` explains why the upper bound is unavailable and exits with status 1.
+
+```sh
+sed 's/Zone B,1600,28,0/Zone B,1600,28,1/' wms-zero.csv > wms-one.csv
+lotbound audit wms-one.csv
+```
+
+```text
+Exceptions found. Follow your inspection procedure.
+No upper bound was computed. The exact method requires zero observed exceptions.
+Inspected: 95 of 4,850 units
+Recorded exceptions: 1. Review wms-one.csv with the inspection record.
+Input columns: stratum='Zone', population='On Hand Units', sample='Counted Units', exceptions='Discrepancies'.
+```
+
 ## Assumptions and limits
 
 - Set `--tolerance-count` and `--alpha` before inspection. The default alpha is 0.05.
