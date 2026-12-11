@@ -87,6 +87,28 @@ def test_audit_maps_wms_headers_after_exact_matches(tmp_path, capsys):
     assert "sample='sample'" in capsys.readouterr().out
 
 
+def test_audit_matches_raw_depot_results_to_raw_approved_design(tmp_path, capsys):
+    observations = plan_file(
+        tmp_path, "FIBER-W52,SE-02,10,6,0\nFIBER-W52,NW-01,8,5,0\n",
+        "lot_id,Depot Code,Stock Units,Checks Completed,Exceptions Recorded\n",
+        filename="field-results.csv",
+    )
+    design = plan_file(
+        tmp_path, "FIBER-W52,NW-01,8,5\nFIBER-W52,SE-02,10,6\n",
+        "lot_id,Depot Code,Stock Units,Checks Assigned\n", filename="approved.csv",
+    )
+    output = tmp_path / "audit"
+    assert main([
+        "audit", str(observations), "--design", str(design), "--output-dir", str(output),
+        "--columns", "stratum=Depot Code,population=Stock Units,sample=Checks Completed,exceptions=Exceptions Recorded",
+        "--design-columns", "stratum=Depot Code,population=Stock Units,sample=Checks Assigned",
+        "--tolerance-count", "2",
+    ]) == 0
+    assert "Upper bound: 2 (11.111111%)" in capsys.readouterr().out
+    assert "Lot ID: <bdi>FIBER-W52</bdi>" in (output / "report.html").read_text(encoding="utf-8")
+    assert read_certificate(output / "certificate.json").upper.total == 2
+
+
 def test_columns_explains_how_to_quote_a_header_containing_a_comma(tmp_path, capsys):
     export = plan_file(
         tmp_path, 'Returns,"1,234",100,0\n',

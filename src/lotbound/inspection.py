@@ -12,6 +12,7 @@ from .exchange import CsvLocation, CsvRow, read_unit_rows, read_workflow_design
 
 
 UNIT_COLUMNS = ("lot_id", "stratum", "unit_id")
+RESULT_COLUMNS = ("unit_id", "result")
 OBSERVATION_COLUMNS = ("stratum", "population", "sample", "exceptions")
 _RECEIPT_FIELDS = ("receipt no", "part no", "inspection item", "inspection date", "measurement unit")
 
@@ -165,12 +166,12 @@ def draw_checklist(
 
 
 def tally_results(
-    checklist: Path, results: Path, design: Path,
+    checklist: Path, results: Path, design: Path, *, result_columns: Optional[dict[str, str]] = None,
 ) -> tuple[Optional[str], list[tuple[str, int, int, int]]]:
     strata, lot_id, units = _read_lot_units(checklist, design, "sample")
     seen: dict[str, CsvLocation] = {}
     exceptions: Counter[str] = Counter()
-    for row in read_unit_rows(results, ("unit_id", "result"), optional=("lot_id",)):
+    for row in read_unit_rows(results, RESULT_COLUMNS, optional=("lot_id",), fallback_headers=result_columns):
         result_lot = row.values.get("lot_id")
         if lot_id is not None and result_lot is not None and result_lot != lot_id:
             raise ValueError(

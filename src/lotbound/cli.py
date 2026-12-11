@@ -24,13 +24,14 @@ from .core import (
 )
 from .display import configure_console_output, largest_exception_allocation, nominal_percent, percent, risk_relation
 from .exchange import (
-    ARCHIVE_LABELS, ArchiveRecord, _CERTIFICATE_BYTES, _LotColumn, _ObservationColumns, _read_text, certificate_text,
+    ARCHIVE_LABELS, ArchiveRecord, _CERTIFICATE_BYTES, _LotColumn, _StrataColumns, _read_text, certificate_text,
     read_audit_inputs, read_audit_record, read_design_file, read_observations_file,
     read_plan, read_plan_file, read_population_file,
 )
 from .handoff import publish_audit_directory
 from .inspection import (
-    OBSERVATION_COLUMNS, UNIT_COLUMNS, draw_checklist, read_frame_populations, read_receipt_details, tally_results,
+    OBSERVATION_COLUMNS, RESULT_COLUMNS, UNIT_COLUMNS, draw_checklist, read_frame_populations, read_receipt_details,
+    tally_results,
 )
 from .planner import plan_sample
 from .reconcile import reconcile_receiving, reconcile_weekly_exports
@@ -428,9 +429,16 @@ def _draw_file(args: argparse.Namespace) -> None:
 
 
 def _tally_file(args: argparse.Namespace) -> None:
-    lot, rows = tally_results(args.checklist, args.results, args.design)
+    lot, rows = tally_results(args.checklist, args.results, args.design, result_columns=args.result_columns)
+    header = OBSERVATION_COLUMNS
+    output_rows: Iterable[Sequence[object]] = rows
+    if args.include_lot_id:
+        if lot is None:
+            raise ValueError(f"{args.checklist}: Use a checklist with at least one selected unit to include its lot ID.")
+        header = ("lot_id", *header)
+        output_rows = ((lot, *row) for row in rows)
     _write_outputs(
-        [(args.output, _workflow_csv(OBSERVATION_COLUMNS, rows))],
+        [(args.output, _workflow_csv(header, output_rows))],
         protected=(args.checklist, args.results, args.design),
         publish=lambda staged, path: _publish_new_workflow_csv(staged, path, "Inspection counts file"),
     )
@@ -492,15 +500,21 @@ def _audit_file(args: argparse.Namespace) -> int:
     tolerance = args.tolerance_count
     if args.output_dir and (args.certificate or args.report):
         raise ValueError("--output-dir cannot be combined with --certificate or --report.")
-    columns = _ObservationColumns(args.columns or {})
+    if args.design_columns is not None and args.design is None:
+        raise ValueError("--design-columns requires --design.")
+    columns = _StrataColumns(args.columns or {})
     protected = (args.plan,)
     observed_lot = None
     if args.design is None:
         plan, findings = read_observations_file(args.plan, observation_columns=columns)
     else:
         observed_lot = _LotColumn(args.plan)
+        design_columns = (
+            _StrataColumns(args.design_columns, option="--design-columns") if args.design_columns is not None else None
+        )
         plan, findings, design = read_audit_inputs(
-            args.plan, args.design, observation_columns=columns, observed_lot=observed_lot,
+            args.plan, args.design, observation_columns=columns, design_columns=design_columns,
+            observed_lot=observed_lot,
         )
         if set(plan) != set(design):
             detail = _plan_difference(plan, design, ("population", "sample"))
@@ -743,7 +757,7 @@ def _compare_files(args: argparse.Namespace) -> None:
 def _verify_file(args: argparse.Namespace) -> None:
     if args.columns is not None and args.plan is None:
         raise ValueError("--columns requires --plan.")
-    columns = _ObservationColumns(args.columns or {})
+    columns = _StrataColumns(args.columns or {})
     expected_alpha = _verification_alpha_file(args.alpha_file) if args.alpha_file else args.alpha
     tolerance = args.tolerance_count
     result, recorded_tolerance = read_audit_record(args.certificate)
@@ -851,11 +865,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     tally.add_argument("--design", type=Path, required=True, help="same design CSV used with draw")
     tally.add_argument("--output", type=Path, required=True, help="write the observations CSV for audit")
     tally.add_argument("--details", action="store_true", help="show per-stratum counts")
+    tally.add_argument("--include-lot-id", action="store_true", help="include the checklist lot ID in every output row")
+    tally.add_argument(
+        "--result-columns", action=_StoreOnce, type=partial(_column_mapping, fields=(*RESULT_COLUMNS, "lot_id")),
+        metavar="FIELD=HEADER,...", help="map missing unit_id, result or lot_id headers in the results CSV",
+    )
     tally.set_defaults(handler=_tally_file)
     run = commands.add_parser("audit", help="Review inspection observations and compute a bound after zero findings.")
     run.add_argument("plan", metavar="observations", type=Path,
                      help=f"inspection CSV with {','.join(OBSERVATION_COLUMNS)}")
     run.add_argument("--design", type=Path, help="check the observations against this preset design CSV")
+    run.add_argument("--design-columns", action=_StoreOnce,
+                     type=partial(_column_mapping, fields=("stratum", "population", "sample")),
+                     metavar="FIELD=HEADER,...", help="map missing headers in the preset design CSV")
     run.add_argument("--alpha", action=_StoreOnce, type=_decimal_alpha, default=DEFAULT_ALPHA,
                      help="risk threshold as an exact decimal (default: 0.05)")
     run.add_argument("--certificate", type=Path, help="write a JSON certificate with any preset tolerance")
@@ -865,7 +887,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     run.set_defaults(handler=_audit_file)
     archive = commands.add_parser("archive", help="Save a zero-finding audit with its receiving record.")
     archive.add_argument("checklist", type=Path, help="checklist CSV from draw")
-    archive.add_argument("results", type=Path, help="unit results CSV accepted by tally")
+    archive.add_argument("results", type=Path, help="results CSV with unit_id, result and optional lot_id")
     archive.add_argument("--design", type=Path, required=True, help="same design CSV used with draw")
     archive.add_argument("--inspection-record", type=Path, required=True, help="one-row receiving record CSV")
     archive.add_argument("--seed", action=_StoreOnce, type=int, required=True, help="seed recorded at the draw")

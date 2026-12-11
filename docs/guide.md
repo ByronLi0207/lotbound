@@ -124,6 +124,21 @@ lotbound audit examples/observations-with-lot.csv --design examples/design.csv \
   --tolerance-count 4 --output-dir build/receipt-audit
 ```
 
+Use `--design-columns` to map missing `stratum`, `population`, or `sample` headers in the approved design export. Standard headers take priority, and `--columns` still applies to the observations.
+
+```sh
+lotbound audit examples/depot-results.csv --design examples/depot-approved.csv \
+  --columns 'stratum=Depot Code,population=Stock Units,sample=Checks Completed,exceptions=Exceptions Recorded' \
+  --design-columns 'stratum=Depot Code,population=Stock Units,sample=Checks Assigned' \
+  --tolerance-count 2 --output-dir build/depot-audit
+```
+
+```text
+Zero findings support the exception limit.
+Upper bound: 2 (11.111111%) at 95% nominal confidence | Limit: 2
+Inspected: 11 of 18 units
+```
+
 ### Verify a warehouse certificate
 
 [Publish the warehouse audit](#publish-a-warehouse-audit) first. Check its certificate against the inspection counts and the preset threshold and limit.
@@ -328,6 +343,7 @@ Run `lotbound tally --help` to see the required checklist, results, design, and 
 
 ```text
 usage: lotbound tally [-h] --design DESIGN --output OUTPUT [--details]
+                      [--include-lot-id] [--result-columns FIELD=HEADER,...]
                       checklist results
 ```
 
@@ -338,6 +354,34 @@ lotbound tally build/checklist.csv examples/unit-results.csv --design examples/d
 ```text
 Inspection reconciled for lot RCV-241017-06: 5 units checked, 0 exceptions.
 Inspection counts written to build/observations.csv.
+```
+
+For a scanner export, use `--result-columns` to map missing headers, keeping `ok` and `exception` as the result values. Each mapping is used only if the corresponding standard header is absent.
+
+```sh
+lotbound tally build/checklist.csv examples/unit-results-export.csv --design examples/design.csv \
+  --result-columns 'lot_id=Inspection Batch,unit_id=Item Barcode,result=Scan Outcome' \
+  --output build/scanner-observations.csv
+```
+
+```text
+Inspection reconciled for lot RCV-241017-06: 5 units checked, 0 exceptions.
+Inspection counts written to build/scanner-observations.csv.
+```
+
+Add `--include-lot-id` to carry the checklist lot ID into every observations row. The checklist must contain at least one selected unit, and `audit --design` uses the ID in the HTML report.
+
+```sh
+lotbound tally build/checklist.csv examples/unit-results.csv --design examples/design.csv \
+  --include-lot-id --output build/observations-with-lot.csv
+head -2 build/observations-with-lot.csv
+```
+
+```text
+Inspection reconciled for lot RCV-241017-06: 5 units checked, 0 exceptions.
+Inspection counts written to build/observations-with-lot.csv.
+lot_id,stratum,population,sample,exceptions
+RCV-241017-06,Front,5,4,0
 ```
 
 ### Audit the checklist counts

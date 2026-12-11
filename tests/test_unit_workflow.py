@@ -188,6 +188,76 @@ def test_draw_keeps_requested_columns_with_the_correct_units_and_tallies(tmp_pat
     ]
 
 
+def test_tally_can_carry_checklist_lot_into_the_audit_report(tmp_path):
+    design = write_csv(tmp_path, "design.csv", "stratum,population,sample\nEnsemble,4,3\nPrincipals,3,2\n")
+    checklist = write_csv(
+        tmp_path, "checklist.csv",
+        "lot_id,stratum,unit_id\nTOUR-W52,Ensemble,00001\nTOUR-W52,Ensemble,00002\n"
+        "TOUR-W52,Ensemble,00003\nTOUR-W52,Principals,00004\nTOUR-W52,Principals,00005\n",
+    )
+    results = write_csv(
+        tmp_path, "results.csv", "unit_id,result\n00005,ok\n00004,ok\n00003,ok\n00002,ok\n00001,ok\n",
+    )
+    plain = tmp_path / "plain.csv"
+    observations = tmp_path / "observations.csv"
+    assert tally(checklist, results, design, plain) == 0
+    assert tally(checklist, results, design, observations, "--include-lot-id") == 0
+    header, rows = csv_records(observations)
+    assert header == ["lot_id", "stratum", "population", "sample", "exceptions"]
+    assert [row.pop("lot_id") for row in rows] == ["TOUR-W52", "TOUR-W52"]
+    assert rows == csv_records(plain)[1]
+    report = tmp_path / "report.html"
+    assert main(["audit", str(observations), "--design", str(design), "--report", str(report)]) == 0
+    assert "<p>Lot ID: <bdi>TOUR-W52</bdi></p>" in report.read_text(encoding="utf-8")
+
+
+def test_tally_writes_one_bom_crlf_checklist_lot_as_text(tmp_path):
+    lot = "Costume rail — <cases>& 001.234,00"
+    checklist = write_csv(
+        tmp_path, "checklist.csv",
+        f'\ufefflot_id,stratum,unit_id,Count Session\r\n"{lot}",Ensemble,"000.002,00",WRONG-BATCH\r\n',
+    )
+    results = write_csv(tmp_path, "results.csv", '\ufeffunit_id,result\r\n"000.002,00",OK\r\n')
+    design = write_csv(tmp_path, "design.csv", "\ufeffstratum,population,sample\r\nEnsemble,1,1\r\n")
+    observations = tmp_path / "observations.csv"
+    assert tally(checklist, results, design, observations, "--include-lot-id") == 0
+    assert csv_records(observations) == (["lot_id", "stratum", "population", "sample", "exceptions"], [{
+        "lot_id": lot, "stratum": "Ensemble", "population": "1", "sample": "1", "exceptions": "0",
+    }])
+    report = tmp_path / "report.html"
+    assert main(["audit", str(observations), "--design", str(design), "--report", str(report)]) == 0
+    assert "<bdi>Costume rail — &lt;cases&gt;&amp; 001.234,00</bdi>" in report.read_text(encoding="utf-8")
+
+
+def test_tally_requires_a_selected_unit_to_include_its_lot(tmp_path, capsys):
+    design = write_csv(tmp_path, "design.csv", "stratum,population,sample\r\nEnsemble,1,0\r\n")
+    checklist = write_csv(tmp_path, "checklist.csv", "\ufefflot_id,stratum,unit_id\r\n")
+    results = write_csv(tmp_path, "results.csv", "\ufeffunit_id,result\r\n")
+    plain = tmp_path / "plain.csv"
+    observations = tmp_path / "observations.csv"
+    assert tally(checklist, results, design, plain) == 0
+    assert csv_records(plain)[1] == [{"stratum": "Ensemble", "population": "1", "sample": "0", "exceptions": "0"}]
+    with pytest.raises(SystemExit) as error:
+        tally(checklist, results, design, observations, "--include-lot-id")
+    assert error.value.code == 2
+    assert "Use a checklist with at least one selected unit to include its lot ID." in capsys.readouterr().err
+    assert not observations.exists()
+
+
+def test_tally_cannot_fill_a_blank_checklist_lot_from_another_header(tmp_path, capsys):
+    checklist = write_csv(
+        tmp_path, "checklist.csv", "\ufefflot_id,stratum,unit_id,Count Session\r\n,Ensemble,00001,TOUR-W52\r\n",
+    )
+    results = write_csv(tmp_path, "results.csv", "lot_id,unit_id,result\r\nTOUR-W52,00001,ok\r\n")
+    design = write_csv(tmp_path, "design.csv", "stratum,population,sample\r\nEnsemble,1,1\r\n")
+    observations = tmp_path / "observations.csv"
+    with pytest.raises(SystemExit) as error:
+        tally(checklist, results, design, observations, "--include-lot-id")
+    assert error.value.code == 2
+    assert "CSV line 2, column 1 ('lot_id'): missing field" in capsys.readouterr().err
+    assert not observations.exists()
+
+
 def test_planned_sample_reconciles_and_audit_agrees_with_exhaustive_bound(tmp_path, capsys):
     populations = write_csv(tmp_path, "population.csv", "stratum,population\nReceiving,4\nReturns,4\n")
     units = {
@@ -306,6 +376,94 @@ def test_dirty_csv_exports_preserve_ids_and_roll_up_findings(tmp_path, capsys):
     }
     assert main(["audit", str(observations), "--design", str(design)]) == 1
     assert capsys.readouterr().out.startswith("Exceptions found.")
+
+
+def test_tally_reads_mapped_library_tag_results(tmp_path):
+    design = write_csv(tmp_path, "design.csv", "stratum,population,sample\nEast Annex,6,1\nWest Annex,8,1\n")
+    checklist = write_csv(
+        tmp_path, "checklist.csv", "lot_id,stratum,unit_id\nLIB-W52,East Annex,0000004\nLIB-W52,West Annex,0000011\n",
+    )
+    results = write_csv(
+        tmp_path, "tag-checks.csv", "Migration Batch,Item Barcode,Tag Check,Checked At\n"
+        "LIB-W52,0000011,EXCEPTION,2026-12-10T14:02:00-08:00\n"
+        "LIB-W52,0000004,OK,2026-12-10T14:03:00-08:00\n",
+    )
+    observations = tmp_path / "observations.csv"
+
+    assert tally(
+        checklist, results, design, observations, "--result-columns",
+        "lot_id=Migration Batch,unit_id=Item Barcode,result=Tag Check", "--include-lot-id",
+    ) == 0
+    assert observations.read_text(encoding="utf-8").splitlines() == [
+        "lot_id,stratum,population,sample,exceptions", "LIB-W52,East Annex,6,1,0", "LIB-W52,West Annex,8,1,1",
+    ]
+
+
+@pytest.mark.parametrize("has_standard_headers", [False, True])
+def test_tally_mapped_results_preserve_one_bom_crlf_identifier_and_prefer_standard_headers(
+    tmp_path, has_standard_headers,
+):
+    design = write_csv(tmp_path, "design.csv", "stratum,population,sample\nStudy Annex \u2014 East,1,1\n")
+    checklist = write_csv(
+        tmp_path, "checklist.csv", '\ufefflot_id,stratum,unit_id\r\n'
+        'LIB-\u00c9T,Study Annex \u2014 East,"001.234,00-\u00c9"\r\n',
+    )
+    mapping = 'lot_id=Migration Batch,"unit_id=Scanned, Barcode",result=Tag Check'
+    header = '\ufeffMigration Batch,"Scanned, Barcode",Tag Check'
+    if has_standard_headers:
+        results_csv = header + ',lot_id,unit_id,result\r\nWRONG,001234,OK,LIB-\u00c9T,"001.234,00-\u00c9",EXCEPTION\r\n'
+    else:
+        results_csv = header + '\r\nLIB-\u00c9T,"001.234,00-\u00c9",EXCEPTION\r\n'
+    results = write_csv(tmp_path, "scanner-export.csv", results_csv)
+    observations = tmp_path / "observations.csv"
+
+    assert tally(checklist, results, design, observations, "--result-columns", mapping) == 0
+    assert csv_records(observations)[1] == [{
+        "stratum": "Study Annex \u2014 East", "population": "1", "sample": "1", "exceptions": "1",
+    }]
+
+
+@pytest.mark.parametrize(("raw_csv", "mapping", "message"), [
+    (
+        "Item Barcode,Tag Check,unit_id\r\n00001,OK,\r\n",
+        "unit_id=Item Barcode,result=Tag Check",
+        "column 3 ('unit_id'): missing field",
+    ),
+    (
+        'Item Barcode,Tag Check,result\r\n00001,ok,"1.234,00"\r\n',
+        "unit_id=Item Barcode,result=Tag Check",
+        "column 3 ('result'): Use 'ok' or 'exception', received '1.234,00'.",
+    ),
+    (
+        "Item Barcode,Tag Check,Migration Batch\r\n00001,OK,LIB-OTHER\r\n",
+        "unit_id=Item Barcode,result=Tag Check,lot_id=Migration Batch",
+        "column 3 ('lot_id'): Found lot 'LIB-OTHER'",
+    ),
+    (
+        "Item Barcode,Tag Check\r\n00001,OK\r\n",
+        "unit_id=Item Barcode,result=Tag Check,lot_id=Item Barcode",
+        "already used for 'unit_id'. Use a separate column for 'lot_id'.",
+    ),
+    (
+        "Item Barcode,Tag Check\r\n00001,OK\r\n",
+        "unit_id=Item Barcode,result=Tag Check,lot_id=Missing Batch",
+        "mapped header 'Missing Batch' for 'lot_id' was not found",
+    ),
+])
+def test_tally_mapped_results_reject_invalid_columns_without_output(tmp_path, capsys, raw_csv, mapping, message):
+    design = write_csv(tmp_path, "design.csv", "stratum,population,sample\nEast Annex,1,1\n")
+    checklist = write_csv(tmp_path, "checklist.csv", "lot_id,stratum,unit_id\nLIB-W52,East Annex,00001\n")
+    results = write_csv(tmp_path, "scanner-export.csv", "\ufeff" + raw_csv)
+    observations = tmp_path / "observations.csv"
+
+    with pytest.raises(SystemExit) as error:
+        tally(checklist, results, design, observations, "--result-columns", mapping)
+
+    assert error.value.code == 2
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert str(results) in output.err and message in output.err
+    assert not observations.exists()
 
 
 def test_tally_uses_singular_exception_for_one_finding(tmp_path, capsys):

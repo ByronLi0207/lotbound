@@ -122,26 +122,31 @@ class _LotColumn:
 
 
 @dataclass
-class _ObservationColumns:
+class _StrataColumns:
     requested: dict[str, str]
+    option: str = "--columns"
     used: dict[str, str] = field(default_factory=dict, init=False)
 
     def select(
-        self, header: list[str], columns: dict[str, int], line: int, *, lot_index: Optional[int],
+        self, header: list[str], columns: dict[str, int], line: int, required: list[str],
+        *, lot_index: Optional[int],
     ) -> dict[str, str]:
         selected = {}
-        occupied = {columns[name]: name for name in _PLAN_HEADER if name in columns}
+        occupied = {columns[name]: name for name in required if name in columns}
+        defaults = _WMS_OBSERVATION_HEADERS if required == _PLAN_HEADER else {}
         if lot_index is not None:
             occupied[lot_index] = "lot_id"
-        for name, default in _WMS_OBSERVATION_HEADERS.items():
+        for name in required:
             if name in columns:
                 continue
-            source = self.requested.get(name, default)
+            source = self.requested.get(name, defaults.get(name))
+            if source is None:
+                continue
             index = columns.get(source.casefold())
             if index is None:
                 if name in self.requested:
                     raise ValueError(
-                        f"CSV header at line {line}, column {name!r}: --columns mapped to {source!r}, "
+                        f"CSV header at line {line}, column {name!r}: {self.option} mapped to {source!r}, "
                         f"which was not found. Use an existing CSV header or add {source!r}."
                     )
                 continue
@@ -154,7 +159,7 @@ class _ObservationColumns:
             occupied[index] = name
         columns.update(selected)
         if selected:
-            self.used = {name: header[columns[name]].strip() for name in _PLAN_HEADER if name in columns}
+            self.used = {name: header[columns[name]].strip() for name in required if name in columns}
         return {name: header[index].strip() for name, index in selected.items()}
 
 
@@ -327,13 +332,13 @@ def _read_strata_csv(
     stream: TextIO, required: list[str], observations: Optional[list[int]] = None,
     *, locations: Optional[_DesignLocations] = None, lot: Optional[_LotColumn] = None,
     missing_exceptions_hint: Optional[str] = None,
-    observation_columns: Optional[_ObservationColumns] = None,
+    column_mapping: Optional[_StrataColumns] = None,
 ) -> tuple[Stratum, ...]:
     source = iter(stream)
     first_line = next(source, "").removeprefix("\ufeff")
     record: list[str] = []
     csv_source: Iterator[str] = chain((first_line,), source)
-    track_records = locations is not None or observation_columns is not None
+    track_records = locations is not None or column_mapping is not None
     if track_records:
         csv_source = _track_record_lines(csv_source, record)
     reader = csv.reader(csv_source, skipinitialspace=True, strict=True)
@@ -370,15 +375,18 @@ def _read_strata_csv(
                 )
             columns[name] = index
         lot_index = columns.get("lot_id") if lot is not None else None
-        aliases = (observation_columns.select(header, columns, header_line, lot_index=lot_index)
-                   if observation_columns is not None else {})
+        aliases = (column_mapping.select(header, columns, header_line, required, lot_index=lot_index)
+                   if column_mapping is not None else {})
         for name in required:
             if name not in columns:
                 fix = f"Add a {name!r} column."
                 if name == "exceptions" and missing_exceptions_hint is not None:
                     fix = missing_exceptions_hint
-                elif observation_columns is not None:
-                    fix = f"Use {name!r} or {_WMS_OBSERVATION_HEADERS[name]!r}, or pass --columns."
+                elif column_mapping is not None:
+                    if required == _PLAN_HEADER:
+                        fix = f"Use {name!r} or {_WMS_OBSERVATION_HEADERS[name]!r}, or pass --columns."
+                    else:
+                        fix = f"Add a {name!r} column or pass {column_mapping.option}."
                 raise ValueError(
                     f"CSV header at line {header_line}, column {name!r}: "
                     f"missing required header. {fix}"
@@ -427,7 +435,7 @@ def _read_strata_csv(
                             "Use one lot ID throughout this file."
                         )
                 if (len(row) < len(header) and required != _POPULATION_HEADER
-                        and locations is None and observation_columns is None):
+                        and locations is None and (required != _PLAN_HEADER or column_mapping is None)):
                     index = len(row)
                     name = header[index].strip()
                     raise ValueError(
@@ -509,16 +517,16 @@ def _read_strata_file(
     path: Path, required: list[str], observations: Optional[list[int]] = None,
     *, locations: Optional[_DesignLocations] = None, lot: Optional[_LotColumn] = None,
     missing_exceptions_hint: Optional[str] = None,
-    observation_columns: Optional[_ObservationColumns] = None,
+    column_mapping: Optional[_StrataColumns] = None,
 ) -> tuple[Stratum, ...]:
     try:
         raw = _read_bytes(path, _CSV_BYTES)
-        track_records = locations is not None or observation_columns is not None
+        track_records = locations is not None or column_mapping is not None
         encoding_errors = "surrogateescape" if track_records else "strict"
         stream = StringIO(raw.decode("utf-8", errors=encoding_errors), newline="")
         return _read_strata_csv(
             stream, required, observations, locations=locations, lot=lot,
-            missing_exceptions_hint=missing_exceptions_hint, observation_columns=observation_columns,
+            missing_exceptions_hint=missing_exceptions_hint, column_mapping=column_mapping,
         )
     except UnicodeDecodeError as error:
         raise UnicodeDecodeError(
@@ -531,25 +539,25 @@ def _read_strata_file(
 
 def read_plan_file(
     path: Path, *, missing_exceptions_hint: Optional[str] = None,
-    observation_columns: Optional[_ObservationColumns] = None,
+    observation_columns: Optional[_StrataColumns] = None,
 ) -> tuple[Stratum, ...]:
     return _read_strata_file(path, _PLAN_HEADER, missing_exceptions_hint=missing_exceptions_hint,
-                             observation_columns=observation_columns)
+                             column_mapping=observation_columns)
 
 
 def read_observations_file(
     path: Path, *, lot: Optional[_LotColumn] = None,
-    observation_columns: Optional[_ObservationColumns] = None,
+    observation_columns: Optional[_StrataColumns] = None,
 ) -> tuple[tuple[Stratum, ...], int]:
     """Read a validated inspection CSV and its total count of findings."""
     observations: list[int] = []
-    strata = _read_strata_file(path, _PLAN_HEADER, observations, lot=lot, observation_columns=observation_columns)
+    strata = _read_strata_file(path, _PLAN_HEADER, observations, lot=lot, column_mapping=observation_columns)
     return strata, sum(observations)
 
 
 def read_audit_inputs(
-    observations_path: Path, design_path: Path, *, observation_columns: Optional[_ObservationColumns] = None,
-    observed_lot: Optional[_LotColumn] = None,
+    observations_path: Path, design_path: Path, *, observation_columns: Optional[_StrataColumns] = None,
+    design_columns: Optional[_StrataColumns] = None, observed_lot: Optional[_LotColumn] = None,
 ) -> tuple[tuple[Stratum, ...], int, tuple[Stratum, ...]]:
     """Read paired audit inputs and check any declared lot IDs."""
     if observed_lot is None:
@@ -557,7 +565,7 @@ def read_audit_inputs(
     design_lot = _LotColumn(design_path)
     plan, findings = read_observations_file(observations_path, lot=observed_lot,
                                             observation_columns=observation_columns)
-    design = _read_strata_file(design_path, _DESIGN_HEADER, lot=design_lot)
+    design = _read_strata_file(design_path, _DESIGN_HEADER, lot=design_lot, column_mapping=design_columns)
     if observed_lot.first is not None and design_lot.first is not None:
         observed_location, observed_id = observed_lot.first
         design_location, design_id = design_lot.first
