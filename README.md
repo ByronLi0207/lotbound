@@ -66,6 +66,7 @@ See the [Python API](docs/python-api.md) for library use and the [method notes](
 ## Input files
 
 See the [CSV formats](docs/guide.md#input-files) for each step.
+The [quickstart](docs/guide.md#quickstart) uses both a design CSV and an inspection CSV from `examples/`.
 
 ## Assumptions and limits
 

@@ -128,7 +128,28 @@ def test_bad_risk_returns_usage_error(tmp_path, capsys, risk):
     with pytest.raises(SystemExit) as exc:
         main(["audit", str(plan), f"--alpha={risk}"])
     assert exc.value.code == 2
-    assert "alpha" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert error.startswith("usage: lotbound audit ")
+    assert "alpha" in error
+
+
+@pytest.mark.parametrize(
+    ("rows", "detail"),
+    [(None, "No such file or directory"), ("One,5,2,broken\n", "CSV line 2, column 4 ('exceptions')")],
+    ids=["missing-file", "invalid-csv"],
+)
+def test_runtime_errors_report_the_problem_without_usage(tmp_path, capsys, rows, detail):
+    plan = tmp_path / "plan.csv" if rows is None else plan_file(tmp_path, rows)
+
+    with pytest.raises(SystemExit) as exc:
+        main(["audit", str(plan)])
+
+    assert exc.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("lotbound: error: ")
+    assert "usage:" not in captured.err
+    assert plan.name in captured.err and detail in captured.err
 
 
 def test_risk_at_exact_equality_excludes_the_null(tmp_path, capsys):
@@ -707,7 +728,7 @@ def test_audit_bundle_embeds_the_tolerance_in_one_verifiable_record(tmp_path, ca
     assert "differs from the certificate's recorded tolerance" in capsys.readouterr().err
 
 
-def test_audit_output_directory_without_tolerance_contains_two_files(tmp_path, capsys):
+def test_audit_rerun_explains_how_to_choose_a_new_output_directory(tmp_path, capsys):
     plan = plan_file(tmp_path, "One,5,2,0\n")
     bundle = tmp_path / "inspection"
     assert main(["audit", str(plan), "--output-dir", str(bundle)]) == 0
@@ -717,7 +738,9 @@ def test_audit_output_directory_without_tolerance_contains_two_files(tmp_path, c
     with pytest.raises(SystemExit) as exc:
         main(["audit", str(plan), "--output-dir", str(bundle), "--tolerance-count", "2"])
     assert exc.value.code == 2
-    assert "already exists" in capsys.readouterr().err.lower()
+    error = capsys.readouterr().err
+    assert f"Audit output directory already exists: {bundle}. Choose a new --output-dir path." in error
+    assert "[Errno" not in error
     assert {path.name: path.read_bytes() for path in bundle.iterdir()} == before
 
 

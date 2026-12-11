@@ -6,7 +6,7 @@ See how to plan a sample, check the design, draw a checklist, and review the res
 
 Follow the [installation instructions](../README.md#install) and run the commands from the repository root. The example sets a tolerance of four exceptions and a risk threshold of 5% before inspection, then uses the supplied zero-finding observations. [Example inspection record](../examples/inspection-record.md), [design CSV](../examples/design.csv), [zero-finding CSV](../examples/plan.csv).
 
-`audit --output-dir` requires native no-replace directory rename support on the destination filesystem. Choose an unused output directory and use it in the verification paths. For a filesystem without this support, use the [individual-file commands](#export-individual-files).
+Give LotBound a fresh path where it can create the output directory. Use that path in the verification command. If LotBound cannot save the report and certificate together at that location, use the [individual-file commands](#export-individual-files).
 
 ```sh
 lotbound assess examples/design.csv --alpha 0.05 --tolerance-count 4
@@ -16,11 +16,11 @@ lotbound verify build/inspection/certificate.json \
   --plan examples/plan.csv --alpha 0.05 --tolerance-count 4 --json
 ```
 
-With native rename support, the example exits with status 0 throughout. The design's maximum chance of missing all 5 exceptions is 4% (1/25). After zero findings, the audit retains 4, excludes 5, and publishes `certificate.json` and `report.html` together. The certificate includes the preset tolerance. Verify against the plan, alpha, and tolerance from the original inspection record, which establishes when the tolerance was set. This verification returns `"certificate_valid": true` and `"tolerance_met": true`. Verification exits 2 if the supplied tolerance conflicts with the stored value. [Certificate format](certificate.md).
+The design's maximum chance of missing all 5 exceptions is 4% (1/25). After zero findings, the audit reports an upper bound of 4 exceptions and saves `certificate.json` and `report.html` together. The certificate includes the preset tolerance. Verify against the plan, alpha, and tolerance from the original inspection record, which establishes when the tolerance was set. This verification returns `"certificate_valid": true` and `"tolerance_met": true`. Verification exits 2 if the supplied tolerance conflicts with the stored value. [Certificate format](certificate.md).
 
 ### Export individual files
 
-After installing and assessing the design, run the audit and verification with explicit output paths. The files are staged together and published individually.
+After installing and assessing the design, give the report and certificate separate output paths. Use the certificate path in the verification command.
 
 ```sh
 lotbound audit examples/plan.csv --design examples/design.csv \
@@ -86,7 +86,7 @@ Review the planned sample counts in examples/warehouse-balanced.csv.
 
 ### Publish a warehouse audit
 
-Choose an unused output directory on a filesystem with [native no-replace rename support](certificate.md#publish-audit-files). Try the small example with a limit of four exceptions and the default 5% risk threshold.
+Give LotBound a fresh path for the output directory. If LotBound cannot save the report and certificate together at that location, [export them individually](#export-individual-files). This example uses a limit of four exceptions and the default 5% risk threshold.
 
 ```sh
 lotbound audit examples/plan.csv --tolerance-count 4 --output-dir build/audit
@@ -271,7 +271,7 @@ Checklist ready for lot RCV-241017-06: 5 of 10 units.
 Share build/checklist.csv with the inspection team.
 ```
 
-The frame and checklist use `lot_id,stratum,unit_id` for one lot with unique unit IDs. Keep the frame, design, and seed to repeat the draw. The command sorts strata and IDs, then uses Python's Mersenne Twister and a partial Fisher-Yates shuffle without replacement. Use `--details` for per-stratum counts. For a workflow with real manufacturing records, see the [SECOM line-test case](case-secom.md).
+The frame and checklist use `lot_id,stratum,unit_id` for one lot with unique unit IDs. The draw selects units at random within each stratum and selects each unit at most once. Keep the frame, design, and seed to repeat the draw, even if the rows are reordered. Use `--details` for per-stratum counts. For a workflow with real manufacturing records, see the [SECOM line-test case](case-secom.md).
 
 ### Tally the checklist results
 
@@ -419,7 +419,7 @@ The quickstart supports a limit of four exceptions at 5% risk, with an upper bou
 lotbound audit examples/plan.csv --design examples/design.csv --alpha 0.01 --tolerance-count 4
 ```
 
-`--tolerance-count` accepts any integer from zero through the lot size. Keep the preset tolerance in your inspection record. Verification uses the tolerance from the certificate when present. Pass `--tolerance-count` to check it against the inspection record or to supply a value for a certificate without one. Use `--plan` and `--alpha` to require a match with the agreed plan and threshold. When the exact threshold is too long for a command-line argument, use `--alpha-file`. The verifier checks the certified placements by local exchange inequalities and recomputes their exact probabilities. [Certificate fields and verification](certificate.md).
+`--tolerance-count` accepts any integer from zero through the lot size. Keep the preset tolerance in your inspection record. Verification uses the tolerance from the certificate when present. Pass `--tolerance-count` to check it against the inspection record or to supply a value for a certificate without one. Use `--plan` and `--alpha` to require a match with the agreed plan and threshold. Verification checks that the saved bound follows from the inspection counts and risk threshold. [Certificate fields and verification](certificate.md).
 
 ### Compare two plans
 
@@ -487,7 +487,7 @@ LotBound trims leading and trailing whitespace from stratum names before checkin
 - A completed zero-finding audit exits 0 even if the evidence is insufficient. An audit or archive with valid positive findings exits 1 without writing result files. Follow your inspection procedure. Invalid input exits 2.
 - The result is a one-sided frequentist confidence bound for the total number of exceptional units across the strata. The upper endpoint is inclusive. A total is excluded when its maximum miss probability is at most `alpha`. Across repeated samples under the design, the procedure covers the true count at least `1 - alpha` of the time when any finding yields the full-lot bound.
 - Sequential stopping, unequal selection probabilities within a stratum, measurement error, and weighted severities require different methods.
-- Use unique, printable stratum names of up to 64 characters. The `assess`, `audit`, and `compare` commands take `alpha` as a decimal with up to 12 places. For `verify`, the expected threshold can also be an exact fraction with decimal or `0x` hexadecimal integers. Large fixed-total queries can require large exact integers.
+- Use unique, printable stratum names of up to 64 characters. For `--alpha`, use a decimal with up to 12 places, such as `0.05` for 5%. For verification, you can also use a fraction such as `1/20`. [Verify with a threshold file](certificate.md#verify-with-a-threshold-file).
 - The report gives a hypothetical allocation that attains the maximum miss probability. With tied optimal placements, the CSV row order can change the placement shown while the bound and maximum miss probability stay the same. Nominal confidence is exact for CLI decimal thresholds. Miss probabilities are rounded for display, and endpoint labels show their exact relation to alpha. The certificate contains the exact fractions.
 
 ## Method and validation

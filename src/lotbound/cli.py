@@ -479,7 +479,14 @@ def _audit_file(args: argparse.Namespace) -> int:
     if args.output_dir:
         certificate = certificate_text(result, tolerance)
         report = render_report(result, tolerance=tolerance)
-        publish_audit_directory(args.output_dir, certificate, report)
+        try:
+            publish_audit_directory(args.output_dir, certificate, report)
+        except FileExistsError as error:
+            if os.fspath(args.output_dir) not in (error.filename, error.filename2):
+                raise
+            raise ValueError(
+                f"Audit output directory already exists: {args.output_dir}. Choose a new --output-dir path."
+            ) from error
     else:
         outputs = []
         if args.certificate:
@@ -794,4 +801,4 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         return args.handler(args) or 0
     except (OSError, ValueError) as error:
-        parser.error(str(error))
+        parser.exit(2, f"{parser.prog}: error: {error}\n")
