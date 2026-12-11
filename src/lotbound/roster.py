@@ -73,6 +73,7 @@ def review_weekly_serials(
     }
     inspections = {_inspection_key(pallet) for pallet in planned}
     frozen_counts: Counter[tuple[str, ...]] = Counter()
+    planned_counts: Counter[tuple[str, ...]] = Counter()
     for inspection, serials in expected.items():
         for key, row in serials.items():
             if inspection not in inspections:
@@ -82,17 +83,29 @@ def review_weekly_serials(
                 )
             frozen_counts[key[:-1]] += 1
     for pallet, row in planned.items():
+        inspection = _inspection_key(pallet)
         quantity = _count(row, "planned sample (ea)")
+        planned_counts[inspection] += quantity
         frozen = frozen_counts[pallet]
         if frozen != quantity:
-            review[_inspection_key(pallet)].append((
+            review[inspection].append((
                 pallet[1], None, f"Frozen sample count differs from plan ({frozen:,} frozen, {quantity:,} planned)",
                 f"Plan line {row.line}",
             ))
     for inspection in sorted(expected.keys() | observed.keys()):
         selected = expected.get(inspection, {})
         checked = observed.get(inspection, {})
-        for status, serials in _serial_statuses(selected, checked)[:2]:
+        differences = _serial_statuses(selected, checked)[:2]
+        (_, outside), (_, missing) = differences
+        # Missing results alone are expected while a correctly selected sample is unfinished.
+        if (
+            len(checked) < planned_counts[inspection]
+            and not outside
+            and inspection not in review
+            and all(key[:-1] in planned for key in missing)
+        ):
+            continue
+        for status, serials in differences:
             for key in sorted(serials):
                 source = f"Station line {checked[key].line}" if status == "Outside sample" else (
                     f"Frozen list line {selected[key].line}"

@@ -358,15 +358,15 @@ lotbound weekly-exports examples/receiving-export-records.csv examples/receiving
 ```
 
 ```text
-4 of 4 inspections need follow-up. 2 need frozen sample review.
+4 of 4 inspections need follow-up. 1 needs frozen sample review.
 Weekly handoff written to build/receiving-signoff.html.
 ```
 
-Order line `020` on receipt `00047107` shows `Review frozen sample` with six results for six planned units and a blank upper bound. Its details point to `DEMO-009` outside the sample and `DEMO-013` missing on pallet `000703`. The failed units for line `010` include serial `DEMO-002` on pallet `000701` with `Pin Height (mm)` of `2.197`.
+Order line `020` on receipt `00047107` shows `Review frozen sample` with six results for six planned units and a blank upper bound. Its details point to `DEMO-009` outside the sample and `DEMO-013` missing on pallet `000703`. Receipt `00047108` shows `Inspection pending` with no results for its 12 planned units. The failed units for line `010` include serial `DEMO-002` on pallet `000701` with `Pin Height (mm)` of `2.197`.
 
 Keep the original `GRN`, `LPN`, and `Serial Number` in the frozen list and station results. Include `Order Line` and `Inspection Item` in both when the other exports use those keys. Keep measurement headers with units, such as `Pin Height (mm)`, in the station file.
 
-The upper bound stays blank when station results differ from the frozen list or the frozen count differs from the plan. The decision still shows when results are pending or in progress. Follow the inspection procedure when the station reports a failure.
+Frozen sample review flags results for serials outside the sample for their pallet, frozen serials on unplanned pallets, and frozen counts that differ from the plan. Missing results alone require review once the inspection reaches the planned count. With matching serials and no failures, an unfinished inspection shows `Inspection pending` or `Inspection in progress`. The upper bound stays blank while the inspection is unfinished or needs frozen sample review. Follow the inspection procedure when the station reports a failure.
 
 Each run writes one file. Use `.html` to open serial differences and failed units from the inspection row. The report shows the source file names, count unit, risk threshold, confidence, and version above the summary. Use `.csv` for a spreadsheet and read `Unit Details` in the same row. In Excel, import numeric-only IDs as Text to keep leading zeros. Use `--include-failures` to include failed units when running without a frozen list.
 

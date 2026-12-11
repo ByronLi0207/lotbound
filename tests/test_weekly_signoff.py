@@ -107,8 +107,7 @@ def test_weekly_exports_signoff_in_c_locale(tmp_path):
     result = subprocess.run([sys.executable, "-m", "lotbound", *command], env=env, capture_output=True)
     assert result.returncode == 0, result.stderr
     conclusion, written = result.stdout.decode("utf-8").splitlines()
-    assert conclusion.startswith("5 of 24 inspections need follow-up. 1 in progress.")
-    assert "3 need frozen sample review." in conclusion
+    assert conclusion == "5 of 24 inspections need follow-up. 1 in progress. 1 needs frozen sample review."
     assert summary_path(written) == output
     assert sorted(path.name for path in tmp_path.iterdir()) == [
         "frozen.csv", "handoff.csv", "plan.csv", "records.csv", "station.csv", "wms.csv",
@@ -126,8 +125,11 @@ def test_weekly_exports_signoff_in_c_locale(tmp_path):
     assert first["Decision"] == "Supports the exception limit"
     assert small["Decision"] == "Insufficient evidence for the exception limit"
     assert first["Unit Details"] == ""
-    assert pending["Decision"] == "Review frozen sample (inspection pending)"
-    assert in_progress["Decision"] == "Review frozen sample (inspection in progress)"
+    assert pending["Decision"] == "Inspection pending"
+    assert in_progress["Decision"] == "Inspection in progress"
+    for unfinished in (pending, in_progress):
+        assert unfinished["Upper Bound (ea)"] == ""
+        assert unfinished["Unit Details"] == ""
     assert switched["Decision"] == "Review frozen sample"
     assert (switched["Order Line"], switched["Part No"], switched["Inspection Item"]) == (
         "020", "00488", "Connector pin height",
@@ -215,6 +217,29 @@ def test_weekly_exports_holds_when_roster_itself_differs_from_plan(tmp_path):
     assert affected["Decision"].startswith("Review frozen sample")
     assert affected["Upper Bound (ea)"] == ""
     assert "Frozen sample count differs from plan" in affected["Unit Details"]
+
+
+@pytest.mark.parametrize("mismatch", ["outside sample", "unplanned pallet"])
+def test_weekly_exports_reviews_real_frozen_differences_before_completion(tmp_path, capsys, mismatch):
+    exports = compact_exports()
+    pallet = exports["plan"][0][:4]
+    if mismatch == "outside sample":
+        exports["station"] = [station_result(pallet, "9999")]
+        detail = "Outside sample | LPN 0001 | Serial Number 9999"
+    else:
+        exports["station"] = [station_result(pallet, "0001")]
+        exports["frozen"].append((pallet[0], "9999", *pallet[2:], "9999"))
+        detail = "Not inspected | LPN 9999 | Serial Number 9999"
+    write_exports(tmp_path, exports)
+    output = tmp_path / "signoff.csv"
+    assert main([*weekly_args(tmp_path, output), "--frozen-samples", str(tmp_path / "frozen.csv")]) == 0
+
+    conclusion = capsys.readouterr().out.splitlines()[0]
+    assert conclusion == "3 of 3 inspections need follow-up. 1 in progress. 1 needs frozen sample review."
+    affected = next(row for row in handoff_rows(output) if (row["Order Line"], row["Inspection Item"]) == ("010", "Front"))
+    assert affected["Decision"] == "Review frozen sample (inspection in progress)"
+    assert affected["Upper Bound (ea)"] == ""
+    assert detail in affected["Unit Details"]
 
 
 def test_weekly_exports_reports_duplicate_frozen_serial_cell(tmp_path, capsys):
