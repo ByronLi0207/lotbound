@@ -1,19 +1,29 @@
 """Reconcile weekly receiving exports against the preset pallet samples."""
 
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Union
 
 from .exchange import CsvLocation, CsvRow, read_unit_rows
 from .inspection import inspection_date
-from .weekly import _count
+from .weekly import _WeeklyExports, _count
 
 
 _KEY = ("grn", "lpn")
 _COMPOSITE = ("order line", "inspection item")
 _MISSING = "Missing"
 _Pallet = tuple[str, ...]
+_Reconciliation = tuple[str, list[tuple[str, str]], tuple[str, ...], list[tuple[object, ...]]]
+
+
+@dataclass(frozen=True)
+class _ExportCountRow(CsvRow):
+    locations: dict[str, CsvLocation]
+
+    def location(self, name: str) -> CsvLocation:
+        return self.locations[name]
 
 
 def _read_export(
@@ -73,8 +83,23 @@ def _source_cell(row: CsvRow, field: str) -> str:
 
 def reconcile_receiving(
     wms_path: Path, station_path: Path, plan_path: Path,
-) -> tuple[str, list[tuple[str, str]], tuple[str, ...], list[tuple[object, ...]]]:
+) -> _Reconciliation:
     """Join all pallet keys, preserving mismatches for review before a handoff."""
+    report = _reconcile(wms_path, station_path, plan_path, for_weekly=False)
+    assert isinstance(report, tuple)
+    return report
+
+
+def reconcile_weekly_exports(wms_path: Path, station_path: Path, plan_path: Path) -> _WeeklyExports:
+    """Read a weekly snapshot and keep valid short samples for the handoff."""
+    counts = _reconcile(wms_path, station_path, plan_path, for_weekly=True)
+    assert isinstance(counts, _WeeklyExports)
+    return counts
+
+
+def _reconcile(
+    wms_path: Path, station_path: Path, plan_path: Path, *, for_weekly: bool,
+) -> Union[_Reconciliation, _WeeklyExports]:
     wms_rows, wms_headers = _read_export(
         wms_path, ("sku", "qty (ea)"), optional=("supplier lot",),
         aliases={"part no": "sku", "population": "qty (ea)", "lot size (ea)": "qty (ea)"},
@@ -158,6 +183,7 @@ def reconcile_receiving(
     ready = []
     pending = []
     unmatched = []
+    weekly_rows: list[CsvRow] = []
     for key in dict.fromkeys((*wms_matches, *plan, *station_first)):
         stock_key = wms_matches.get(key)
         stock = wms.get(stock_key) if stock_key is not None else None
@@ -166,6 +192,7 @@ def reconcile_receiving(
         sample = samples.get(key)
         actual = inspected[key]
         station = station_first.get(key)
+        active = _inspection_key(key) in active_inspections
         issues = []
         if stock is None:
             source = preset or station
@@ -189,13 +216,37 @@ def reconcile_receiving(
                     f"{_source_cell(preset, 'sample')}: Planned sample exceeds the pallet quantity {check_qty:,}. "
                     "Check the preset sample and pallet quantity."
                 )
-            if _inspection_key(key) in active_inspections and actual != sample:
+            if actual > sample or (not for_weekly and active and actual < sample):
                 location = _source_cell(station, "lpn") if station is not None else _source_cell(preset, "sample")
                 result_label = "result" if actual == 1 else "results"
                 issues.append(
                     f"{location}: Found {actual:,} station {result_label}, expected {sample:,}. "
                     f"Check the pallet key and missing or extra results in {station_path.name}."
                 )
+        if for_weekly:
+            if issues:
+                raise ValueError(" ".join(issues) + " Correct the source exports before writing the handoff.")
+            assert stock is not None and preset is not None and population is not None and sample is not None
+            result_location = station.location("lpn") if station is not None else preset.location("sample")
+            values = {
+                "receipt no": key[0], "stratum": key[1], "sku": stock["sku"],
+                "population": str(population), "planned sample (ea)": str(sample), "sample": str(actual),
+                "exceptions": str(findings[key]),
+                "reconciliation": ("In progress" if active else "Pending") if actual < sample else "Matched",
+            }
+            locations = {
+                "receipt no": preset.location("grn"), "stratum": preset.location("lpn"),
+                "sku": stock.location("sku"), "population": stock.location("qty (ea)"),
+                "planned sample (ea)": preset.location("sample"), "sample": result_location,
+                "exceptions": result_location, "reconciliation": result_location,
+            }
+            if composite:
+                values.update(zip(_COMPOSITE, key[2:]))
+                locations.update((name, preset.location(name)) for name in _COMPOSITE)
+            if "supplier lot" in stock.values:
+                values["supplier lot"] = stock["supplier lot"]
+            weekly_rows.append(_ExportCountRow(preset.path, preset.line, preset.columns, values, locations))
+            continue
         stock_values = stock.values if stock is not None else {}
         supplier_lot = (stock_values.get("supplier lot", _MISSING),) if supplier_lots else ()
         row = (
@@ -209,6 +260,10 @@ def reconcile_receiving(
             pending.append((*row, "Pending"))
         else:
             ready.append((*row, "Matched"))
+
+    if for_weekly:
+        headers = {**plan_headers, "receipt no": plan_headers["grn"]}
+        return _WeeklyExports(weekly_rows, headers, wms_path, station_path, plan_path)
 
     rows = [*unmatched, *pending, *ready]
     noun = "row" if len(rows) == 1 else "rows"

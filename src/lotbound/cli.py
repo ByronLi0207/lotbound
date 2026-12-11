@@ -32,8 +32,9 @@ from .inspection import (
     OBSERVATION_COLUMNS, UNIT_COLUMNS, draw_checklist, read_receipt_details, tally_results,
 )
 from .planner import plan_sample
-from .reconcile import reconcile_receiving
+from .reconcile import reconcile_receiving, reconcile_weekly_exports
 from .report import render_report, render_weekly_handoff, validate_plan_label
+from .roster import reconcile_serials
 from .weekly import weekly_handoff
 
 
@@ -561,16 +562,25 @@ def _reconcile_file(args: argparse.Namespace) -> None:
     output_format = args.output.suffix.casefold()
     if output_format not in (".csv", ".html"):
         raise ValueError(f"{args.output}: Choose a .csv or .html output file.")
-    conclusion, metadata, columns, rows = reconcile_receiving(args.wms, args.station, args.plan)
+    if args.serials:
+        inputs = (args.sample_list, args.station)
+        conclusion, metadata, columns, rows = reconcile_serials(*inputs)
+        title = "Frozen sample reconciliation"
+        caption = "Serials by inspection"
+    else:
+        inputs = (args.wms, args.station, args.plan)
+        conclusion, metadata, columns, rows = reconcile_receiving(*inputs)
+        title = "Receiving export reconciliation"
+        caption = "Reconciliation by pallet"
     if output_format == ".csv":
         text = "\ufeff" + _workflow_csv(columns, rows, lineterminator="\r\n")
     else:
         text = render_weekly_handoff(
             conclusion, metadata, columns, rows,
-            title="Receiving export reconciliation", caption="Reconciliation by pallet",
+            title=title, caption=caption,
         )
     _write_outputs(
-        [(args.output, text)], protected=(args.wms, args.station, args.plan),
+        [(args.output, text)], protected=inputs,
         publish=lambda staged, path: _publish_new_workflow_csv(staged, path, "Reconciliation file"),
     )
     print(conclusion)
@@ -581,15 +591,23 @@ def _weekly_file(args: argparse.Namespace) -> None:
     output_format = args.output.suffix.casefold()
     if output_format not in (".csv", ".html"):
         raise ValueError(f"{args.output}: Choose a .csv or .html output file.")
+    exports = None
+    if args.command == "weekly-exports":
+        exports = reconcile_weekly_exports(args.wms, args.station, args.plan)
+        counts_path = args.plan
+        inputs = (args.records, args.wms, args.station, args.plan)
+    else:
+        counts_path = args.counts
+        inputs = (args.records, counts_path)
     conclusion, metadata, columns, rows = weekly_handoff(
-        args.records, args.counts, args.alpha, receiving_details=args.receiving_details,
+        args.records, counts_path, args.alpha, receiving_details=args.receiving_details, exports=exports,
     )
     if output_format == ".csv":
         text = "\ufeff" + _workflow_csv(columns, rows, lineterminator="\r\n")
     else:
         text = render_weekly_handoff(conclusion, metadata, columns, rows)
     _write_outputs(
-        [(args.output, text)], protected=(args.records, args.counts),
+        [(args.output, text)], protected=inputs,
         publish=lambda staged, path: _publish_new_workflow_csv(staged, path, "Weekly handoff file"),
     )
     print(conclusion)
@@ -759,15 +777,27 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     reconcile.add_argument("station", type=Path, help="station CSV with one PASS or FAIL result per inspected serial")
     reconcile.add_argument("plan", type=Path, help="preset pallet sample CSV")
     reconcile.add_argument("--output", type=Path, required=True, help="write one .csv or .html reconciliation file")
-    reconcile.set_defaults(handler=_reconcile_file)
+    reconcile.set_defaults(handler=_reconcile_file, serials=False)
+    serials = commands.add_parser("reconcile-serials", help="Check station serials against a frozen sample list.")
+    serials.add_argument("sample_list", type=Path, help="frozen CSV with one selected serial per row")
+    serials.add_argument("station", type=Path, help="station CSV with one PASS or FAIL result per inspected serial")
+    serials.add_argument("--output", type=Path, required=True, help="write one .csv or .html reconciliation file")
+    serials.set_defaults(handler=_reconcile_file, serials=True)
     weekly = commands.add_parser("weekly", help="Summarize reconciled receipts for weekly handoff.")
     weekly.add_argument("records", type=Path, help="CSV with inspection details and preset limits")
     weekly.add_argument("counts", type=Path, help="CSV with reconciled pallet counts")
-    weekly.add_argument("--alpha", action=_StoreOnce, type=_decimal_alpha, default=DEFAULT_ALPHA,
-                        help="shared preset risk threshold as an exact decimal (default: 0.05)")
     weekly.add_argument("--receiving-details", action="store_true", help="include lot size and inspection date")
-    weekly.add_argument("--output", type=Path, required=True, help="write one .csv or .html handoff file")
-    weekly.set_defaults(handler=_weekly_file)
+    weekly_exports = commands.add_parser("weekly-exports", help="Hand off receiving exports at the weekly cutoff.")
+    weekly_exports.add_argument("records", type=Path, help="CSV with inspection details and preset limits")
+    weekly_exports.add_argument("wms", type=Path, help="WMS CSV with pallet quantities")
+    weekly_exports.add_argument("station", type=Path, help="station CSV with one result per inspected serial")
+    weekly_exports.add_argument("plan", type=Path, help="preset pallet sample CSV")
+    weekly_exports.set_defaults(receiving_details=False)
+    for command in (weekly, weekly_exports):
+        command.add_argument("--alpha", action=_StoreOnce, type=_decimal_alpha, default=DEFAULT_ALPHA,
+                             help="shared preset risk threshold as an exact decimal (default: 0.05)")
+        command.add_argument("--output", type=Path, required=True, help="write one .csv or .html handoff file")
+        command.set_defaults(handler=_weekly_file)
     compare = commands.add_parser("compare", help="Compare two zero-exception plans.")
     compare.add_argument("primary", type=Path)
     compare.add_argument("comparison", type=Path)

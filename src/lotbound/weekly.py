@@ -1,6 +1,7 @@
 """Summarize previously reconciled receiving inspections for handoff."""
 
 from collections import defaultdict
+from dataclasses import dataclass
 from fractions import Fraction
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -20,6 +21,7 @@ _RECONCILIATION = "reconciliation"
 _PLANNED = "planned sample (ea)"
 _FOLLOW = "Follow inspection procedure"
 _INSUFFICIENT = "Insufficient evidence for the exception limit"
+_IN_PROGRESS = "Inspection in progress"
 _PENDING = "Inspection pending"
 _SUPPORTS = "Supports the exception limit"
 _COLUMNS = (
@@ -28,6 +30,15 @@ _COLUMNS = (
 )
 _ReceiptSummary = tuple[str, str, str, str, int, int, int, Optional[int]]
 _InspectionKey = tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _WeeklyExports:
+    rows: list[CsvRow]
+    headers: dict[str, CsvLocation]
+    wms: Path
+    station: Path
+    plan: Path
 
 
 def _count(row: CsvRow, column: str) -> int:
@@ -47,13 +58,17 @@ def _count(row: CsvRow, column: str) -> int:
 
 def _summarize_receipt(
     key: _InspectionKey, record: CsvRow, details: list[CsvRow], counts_path: Path, alpha: Fraction,
-) -> tuple[_ReceiptSummary, int]:
+    *, using_exports: bool,
+) -> tuple[_ReceiptSummary, int, int]:
     if not details:
-        raise ValueError(
-            f"{record.location(_RECEIPT)}: No counts for {_key_label(key)} in {counts_path}. "
-            "Add the reconciled rows for this receipt."
+        fix = (
+            "Add the matching WMS and preset pallet rows for this inspection."
+            if using_exports else "Add the reconciled rows for this receipt."
         )
-    inspected = findings = 0
+        raise ValueError(
+            f"{record.location(_RECEIPT)}: No counts for {_key_label(key)} in {counts_path}. {fix}"
+        )
+    inspected = findings = planned = 0
     strata = []
     pending = None
     for row in details:
@@ -75,6 +90,8 @@ def _summarize_receipt(
                 f"{row.location('sample')}: Inspected count differs from the preset sample. "
                 "Reconcile the source exports again."
             )
+        if using_exports:
+            planned += _count(row, _PLANNED)
         strata.append(Stratum(row["stratum"], population, sample))
         inspected += sample
         findings += exceptions
@@ -97,7 +114,9 @@ def _summarize_receipt(
         raise ValueError(f"{record.location(_LIMIT)}: {error} Check the preset exception limit.") from None
 
     upper = None
-    if findings:
+    if using_exports and 0 < inspected < planned:
+        decision = _IN_PROGRESS
+    elif findings:
         decision = _FOLLOW
     elif not inspected:
         decision = _PENDING
@@ -105,7 +124,7 @@ def _summarize_receipt(
         upper = audit(strata, alpha).upper.total
         decision = _SUPPORTS if upper <= limit else _INSUFFICIENT
     summary = (record[_RECEIPT], record["part no"], record[_ITEM], decision, inspected, findings, limit, upper)
-    return summary, lot_size
+    return summary, lot_size, planned
 
 
 def _key_label(key: _InspectionKey) -> str:
@@ -125,6 +144,7 @@ def _inspection_key(row: CsvRow) -> _InspectionKey:
 
 def weekly_handoff(
     records_path: Path, counts_path: Path, alpha: Fraction, *, receiving_details: bool = False,
+    exports: Optional[_WeeklyExports] = None,
 ) -> tuple[str, list[tuple[str, str]], tuple[str, ...], list[tuple[object, ...]]]:
     """Join weekly inputs on their inspection keys and order the handoff by decision."""
     records: dict[_InspectionKey, CsvRow] = {}
@@ -153,7 +173,7 @@ def weekly_handoff(
         raise ValueError(f"{records_path}: Add at least one inspection record below the CSV header.")
 
     details: dict[_InspectionKey, list[CsvRow]] = defaultdict(list)
-    count_headers: dict[str, CsvLocation] = {}
+    count_headers = exports.headers if exports is not None else {}
 
     def check_count_headers() -> None:
         if composite and _LINE not in count_headers:
@@ -163,7 +183,7 @@ def weekly_handoff(
         if composite and _ITEM not in count_headers:
             raise ValueError(f"{count_headers[_LINE]}: Add an {_ITEM.title()} column to match {records_path}.")
 
-    for row in read_unit_rows(
+    count_rows = exports.rows if exports is not None else read_unit_rows(
         counts_path, (_RECEIPT, *OBSERVATION_COLUMNS),
         optional=(_LINE, _ITEM, "sku", "supplier lot", _RECONCILIATION, _PLANNED),
         allow_blank=(_LINE, _ITEM, "sku", "supplier lot", _PLANNED),
@@ -172,11 +192,12 @@ def weekly_handoff(
             "grn": _RECEIPT, "lot_id": _RECEIPT, "lpn": "stratum", "pallet id": "stratum",
             "lot size (ea)": "population", "inspected (ea)": "sample", "exceptions (ea)": "exceptions",
         },
-    ):
+    )
+    for row in count_rows:
         if not details:
             check_count_headers()
         status = row.values.get(_RECONCILIATION)
-        if status is not None:
+        if status is not None and exports is None:
             if status.casefold() not in ("matched", "pending"):
                 raise ValueError(
                     f"{row.location(_RECONCILIATION)}: {row[_RECONCILIATION]} "
@@ -198,42 +219,59 @@ def weekly_handoff(
     if not details:
         check_count_headers()
 
-    receiving_details = receiving_details or composite or _RECONCILIATION in count_headers
+    receiving_details = receiving_details or composite or exports is not None or _RECONCILIATION in count_headers
     has_supplier = receiving_details and any(row.values.get("supplier lot") for rows in details.values() for row in rows)
     columns = _COLUMNS
     if receiving_details:
         columns = (
             "Receipt No", *(("Order Line",) if composite else ()), "Part No", "Inspection Item",
+            *(("Pallet IDs",) if exports is not None else ()),
             *(("Supplier Lot",) if has_supplier else ()), "Inspection Date", "Decision", "Inspected (ea)",
+            *(("Planned Sample (ea)",) if exports is not None else ()),
             "Lot Size (ea)", "Exceptions (ea)", "Exception Limit (ea)", "Upper Bound (ea)",
         )
-    groups: dict[str, list[tuple[object, ...]]] = {label: [] for label in (_FOLLOW, _INSUFFICIENT, _PENDING, _SUPPORTS)}
+    groups: dict[str, list[tuple[object, ...]]] = {
+        label: [] for label in (_FOLLOW, _IN_PROGRESS, _INSUFFICIENT, _PENDING, _SUPPORTS)
+    }
     for key, record in records.items():
         pallets = details[key]
-        summary, lot_size = _summarize_receipt(key, record, pallets, counts_path, alpha)
+        summary, lot_size, planned = _summarize_receipt(
+            key, record, pallets, counts_path, alpha, using_exports=exports is not None,
+        )
         receipt, part, item, decision, inspected, findings, limit, upper = summary
         result_row: tuple[object, ...] = summary
         if receiving_details:
             identifiers: tuple[str, ...] = (receipt, record[_LINE], part, item) if composite else (receipt, part, item)
+            if exports is not None:
+                identifiers += ("; ".join(row["stratum"] for row in pallets),)
             if has_supplier:
                 lots = dict.fromkeys(row["supplier lot"] for row in pallets if row.values.get("supplier lot"))
                 identifiers += ("; ".join(lots),)
-            result_row = (*identifiers, dates[key], decision, inspected, lot_size, findings, limit, upper)
+            progress = (planned,) if exports is not None else ()
+            result_row = (*identifiers, dates[key], decision, inspected, *progress, lot_size, findings, limit, upper)
         groups[decision].append(result_row)
     follow_up = len(records) - len(groups[_SUPPORTS])
     verb = "needs" if follow_up == 1 else "need"
     kind = "inspection" if composite else "receipt"
     plural = "s" if len(records) != 1 else ""
     conclusion = f"{follow_up:,} of {len(records):,} {kind}{plural} {verb} follow-up."
+    if groups[_IN_PROGRESS]:
+        conclusion += f" {len(groups[_IN_PROGRESS]):,} in progress."
     try:
         installed_version = version("lotbound")
     except PackageNotFoundError:
         installed_version = "Uninstalled source"
     first, last = min(dates.values()), max(dates.values())
+    sources = [("Reconciled counts", counts_path.name)]
+    if exports is not None:
+        sources = [
+            ("WMS export", exports.wms.name), ("Station results", exports.station.name),
+            ("Preset samples", exports.plan.name),
+        ]
     metadata = [
         ("LotBound version", installed_version),
         ("Inspection records", records_path.name),
-        ("Reconciled counts", counts_path.name),
+        *sources,
         ("Inspection dates", first if first == last else f"{first} to {last}"),
         ("Count unit", "ea"),
         ("Nominal confidence", nominal_percent(1 - alpha)),

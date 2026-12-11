@@ -274,3 +274,100 @@ def test_weekly_refuses_unreconciled_counts(tmp_path, capsys, row, column, fix):
     assert f"counts.csv: CSV line 2, column {column} " in error
     assert fix in error
     assert not output.exists()
+
+
+def test_weekly_exports_hands_off_mixed_inspections_in_c_locale(tmp_path):
+    output = tmp_path / "cutoff.csv"
+    paths = []
+    for kind in ("records", "wms", "station-cutoff", "plan"):
+        name = f"receiving-export-{kind}.csv"
+        path = tmp_path / name
+        path.write_text((EXAMPLES / name).read_text(encoding="utf-8-sig"), encoding="utf-8-sig")
+        paths.append(str(path))
+    args = ["weekly-exports", *paths, "--alpha", "0.05", "--output", str(output)]
+    env = dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0", PYTHONPATH=str(ROOT / "src"))
+    result = subprocess.run([sys.executable, "-m", "lotbound", *args], env=env, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.decode("utf-8").splitlines() == [
+        "4 of 4 inspections need follow-up. 1 in progress.", f"Weekly handoff written to {output}.",
+    ]
+    columns = [
+        "Receipt No", "Order Line", "Part No", "Inspection Item", "Pallet IDs", "Supplier Lot",
+        "Inspection Date", "Decision", "Inspected (ea)", "Planned Sample (ea)", "Lot Size (ea)",
+        "Exceptions (ea)", "Exception Limit (ea)", "Upper Bound (ea)",
+    ]
+    completed, progress, zero, pending = read_handoff(output, columns)
+    assert progress == [
+        "00047107", "020", "DEMO-CON-B", "Pin height at front", "000703; 000704", "DEMO-LOT-C",
+        "2026-12-09", "Inspection in progress", "4", "6", "12", "0", "3", "",
+    ]
+    assert completed[7:] == ["Follow inspection procedure", "6", "6", "12", "2", "3", ""]
+    assert pending[7:] == ["Inspection pending", "0", "12", "1250", "0", "19", ""]
+    # One sample per 6-unit pallet. The best placement for 9 exceptions gives
+    # 2 x 1 ways to miss out of 36 draws. At 10, only 1 of 36 draws can miss.
+    assert zero[7:] == ["Insufficient evidence for the exception limit", "2", "2", "12", "0", "3", "9"]
+
+
+def _cutoff_inputs(tmp_path, *, station, first_plan="2", suffix=".csv"):
+    inputs = {
+        "records": RECORDS + "0007,00482,Pin height,12/10/2026,mm,1\n",
+        "wms": "GRN,LPN,SKU,Qty (ea)\n0007,0012,00482,4\n0007,0013,00482,5\n",
+        "station": "GRN,LPN,Serial Number,Inspection Date,Result\n" + station,
+        "plan": f"GRN,LPN,population,sample\n0007,0012,4,{first_plan}\n0007,0013,5,3\n",
+    }
+    paths = []
+    for name, content in inputs.items():
+        path = tmp_path / f"{name}.csv"
+        path.write_text(content, encoding="utf-8-sig")
+        paths.append(str(path))
+    output = tmp_path / f"cutoff{suffix}"
+    return ["weekly-exports", *paths, "--output", str(output)], output
+
+
+def test_weekly_exports_keeps_known_failure_when_another_pallet_has_no_results(tmp_path):
+    args, output = _cutoff_inputs(
+        tmp_path, station="0007,0012,0005,2026-12-10,PASS\n\n0007,0012,0006,12/10/2026,FAIL\n",
+    )
+    assert main(args) == 0
+    columns = [*DETAIL_HEADER[:3], "Pallet IDs", *DETAIL_HEADER[3:6], "Planned Sample (ea)", *DETAIL_HEADER[6:-1]]
+    assert read_handoff(output, columns) == [[
+        "0007", "00482", "Pin height", "0012; 0013", "2026-12-10", "Inspection in progress",
+        "2", "5", "9", "1", "1",
+    ]]
+
+
+def test_weekly_exports_html_names_source_files_and_uses_the_preset_risk(tmp_path):
+    args, output = _cutoff_inputs(tmp_path, station="", suffix=".html")
+    assert main([*args, "--alpha", "0.1"]) == 0
+    html = output.read_text(encoding="utf-8")
+    for field in ("records.csv", "wms.csv", "station.csv", "plan.csv", "LotBound version", "Count unit", "90%"):
+        assert field in html
+    assert "Inspection pending" in html and "Planned Sample (ea)" in html
+    assert "Upper Bound (ea)" not in html
+
+
+@pytest.mark.parametrize(("station", "file", "line", "column", "fix"), [
+    ("0007,0012,0005,2026-12-10,PASS\n0007,0012,0006,2026-12-10,PASS\n", "station", 2, 2,
+     "Found 2 station results, expected 1"),
+    ("0007,0014,0005,2026-12-10,PASS\n", "station", 2, 2, "Missing WMS pallet"),
+])
+def test_weekly_exports_rejects_overfilled_or_unknown_pallet(tmp_path, capsys, station, file, line, column, fix):
+    args, output = _cutoff_inputs(tmp_path, station=station, first_plan="1")
+    with pytest.raises(SystemExit) as exc:
+        main(args)
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert f"{file}.csv: CSV line {line}, column {column} " in error and fix in error
+    assert not output.exists()
+
+
+def test_weekly_exports_reports_the_wms_cell_for_a_sku_mismatch(tmp_path, capsys):
+    args, output = _cutoff_inputs(tmp_path, station="")
+    records = Path(args[1])
+    records.write_text(RECORDS + "0007,00483,Pin height,12/10/2026,mm,1\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        main(args)
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert "wms.csv: CSV line 2, column 3 " in error and "Check the WMS export and inspection record" in error
+    assert not output.exists()

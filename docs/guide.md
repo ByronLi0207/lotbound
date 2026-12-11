@@ -390,9 +390,60 @@ Receipt No,Order Line,Part No,Inspection Item,Supplier Lot,Inspection Date,Decis
 00047107,010,DEMO-CON-A,Pin height at rear,DEMO-LOT-A; DEMO-LOT-B,2026-12-08,Insufficient evidence for the exception limit,2,12,0,3,9
 ```
 
-Keep the station export and preset plan with the handoff. Use [the tally step](#tally-the-checklist-results) to match inspected serials to a saved draw.
+Keep the station export and preset plan with the handoff. Use the [frozen serial check](#check-the-frozen-list-of-serials) to match inspected serials across the week.
 
 Choose `.csv` for Excel or to pass counts to `weekly`. For a report with file names, units, and version above the table, choose `.html` as the output path. The weekly report also shows the shared nominal confidence above the table.
+
+### Keep inspections in progress at the weekly cutoff
+
+Run `weekly-exports` with the inspection records, WMS quantities, station results, and preset plan saved for the same cutoff. This example uses the synthetic receiving files above and a [station export taken during inspection](../examples/receiving-export-station-cutoff.csv).
+
+```sh
+lotbound weekly-exports examples/receiving-export-records.csv examples/receiving-export-wms.csv \
+  examples/receiving-export-station-cutoff.csv examples/receiving-export-plan.csv \
+  --alpha 0.05 --output build/receiving-cutoff-week.csv
+```
+
+```text
+4 of 4 inspections need follow-up. 1 in progress.
+Weekly handoff written to build/receiving-cutoff-week.csv.
+```
+
+Order line `020` has four of six results. The rear pins on order line `010` have both planned results and an upper bound of nine units. These are two lines from the same CSV.
+
+```csv
+Receipt No,Order Line,Part No,Inspection Item,Pallet IDs,Supplier Lot,Inspection Date,Decision,Inspected (ea),Planned Sample (ea),Lot Size (ea),Exceptions (ea),Exception Limit (ea),Upper Bound (ea)
+00047107,020,DEMO-CON-B,Pin height at front,000703; 000704,DEMO-LOT-C,2026-12-09,Inspection in progress,4,6,12,0,3,
+00047107,010,DEMO-CON-A,Pin height at rear,000701; 000702,DEMO-LOT-A; DEMO-LOT-B,2026-12-08,Insufficient evidence for the exception limit,2,2,12,0,3,9
+```
+
+An inspection stays pending until the first result arrives. While results are short of the plan, the row shows the actual and planned counts and any exceptions recorded so far. Its upper bound stays blank. The usual decision applies once each pallet has its planned count. Extra results, unmatched keys, and conflicting quantities require a source correction before a handoff can be written.
+
+Choose `.html` for a handoff with source file names, count units, nominal confidence, and the LotBound version above the table. Choose `.csv` for Excel and import numeric IDs as Text. The upper-bound column is omitted when every row has a blank bound.
+
+### Check the frozen list of serials
+
+Save one row per selected serial in the frozen list with `GRN`, `LPN`, and `Serial Number`. Keep `Order Line` and `Inspection Item` in both files when an inspection uses those keys. For a list from `draw`, `lot_id`, `stratum`, and `unit_id` are also accepted. Compare the [synthetic frozen list](../examples/receiving-export-sample-list.csv) with the station export before signing off.
+
+```sh
+lotbound reconcile-serials examples/receiving-export-sample-list.csv examples/receiving-export-station.csv \
+  --output build/receiving-serials.csv
+```
+
+```text
+2 of 4 inspections need serial review. 13 matched, 13 not inspected, 1 outside the sample.
+Reconciliation written to build/receiving-serials.csv.
+```
+
+The report groups serials by inspection. Two rows show a substitution even though the pallet has the planned count.
+
+```csv
+GRN,LPN,Order Line,Inspection Item,Serial Number,Status
+00047107,000703,020,Pin height at front,DEMO-009,Outside sample
+00047107,000703,020,Pin height at front,DEMO-013,Not inspected
+```
+
+PASS and FAIL results both count as matched when their keys agree. A serial recorded on a different pallet appears at the two pallet keys with the corresponding statuses. Use a fresh `.html` output path for a report with the source names and totals above the table.
 
 ## Installation and tests
 
