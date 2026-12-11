@@ -366,7 +366,7 @@ Order line `020` on receipt `00047107` shows `Review frozen sample` with six res
 
 Keep the original `GRN`, `LPN`, and `Serial Number` in the frozen list and station results. Include `Order Line` and `Inspection Item` in both when the other exports use those keys. Keep measurement headers with units, such as `Pin Height (mm)`, in the station file.
 
-Frozen sample review flags results for serials outside the sample for their pallet, frozen serials on unplanned pallets, and frozen counts that differ from the plan. Missing results alone require review once the inspection reaches the planned count. With matching serials and no failures, an unfinished inspection shows `Inspection pending` or `Inspection in progress`. The upper bound stays blank while the inspection is unfinished or needs frozen sample review. Follow the inspection procedure when the station reports a failure.
+Frozen sample review flags results for serials outside the sample for their pallet, frozen serials on unplanned pallets, and frozen counts that differ from the plan. With matching serials and no failures, an unfinished inspection shows `Inspection pending` or `Inspection in progress`. The upper bound stays blank while the inspection is unfinished or needs frozen sample review. Follow the inspection procedure when the station reports a failure.
 
 Each run writes one file. Use `.html` to open serial differences and failed units from the inspection row. The report shows the source file names, count unit, risk threshold, confidence, and version above the summary. Use `.csv` for a spreadsheet and read `Unit Details` in the same row. In Excel, import numeric-only IDs as Text to keep leading zeros. Use `--include-failures` to include failed units when running without a frozen list.
 
