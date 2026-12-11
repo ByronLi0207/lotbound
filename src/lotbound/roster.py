@@ -7,12 +7,13 @@ from pathlib import Path
 from .exchange import CsvLocation, CsvRow
 from .inspection import inspection_date
 from .reconcile import _COMPOSITE, _KEY, _inspection_key, _pallet_key, _read_export, _require_composite
+from .weekly import _WeeklyExports, _count
 
 
 def _serial_keys(
     rows: list[CsvRow], fields: tuple[str, ...], *, station: bool,
-) -> dict[tuple[str, ...], set[tuple[str, ...]]]:
-    inspections: dict[tuple[str, ...], set[tuple[str, ...]]] = defaultdict(set)
+) -> dict[tuple[str, ...], dict[tuple[str, ...], CsvRow]]:
+    inspections: dict[tuple[str, ...], dict[tuple[str, ...], CsvRow]] = defaultdict(dict)
     seen: dict[tuple[str, ...], CsvLocation] = {}
     for row in rows:
         pallet = _pallet_key(row, fields)
@@ -31,8 +32,73 @@ def _serial_keys(
                 raise ValueError(f"{row.location('result')}: Enter PASS or FAIL as recorded by the station.")
             if "inspection date" in row.values:
                 inspection_date(row)
-        inspections[inspection].add((*pallet, serial))
+        inspections[inspection][(*pallet, serial)] = row
     return inspections
+
+
+def _serial_statuses(
+    selected: dict[tuple[str, ...], CsvRow], checked: dict[tuple[str, ...], CsvRow],
+) -> tuple[tuple[str, set[tuple[str, ...]]], ...]:
+    return (
+        ("Outside sample", checked.keys() - selected.keys()),
+        ("Not inspected", selected.keys() - checked.keys()),
+        ("Matched", selected.keys() & checked.keys()),
+    )
+
+
+def review_weekly_serials(
+    sample_path: Path, exports: _WeeklyExports,
+) -> dict[tuple[str, ...], list[tuple[object, ...]]]:
+    """Find differences by inspection, checking the frozen size of each planned pallet."""
+    sample_rows, sample_headers = _read_export(
+        sample_path, ("serial number",), aliases={"lot_id": "grn", "unit_id": "serial number"},
+    )
+    composite = "order line" in exports.headers
+    if composite:
+        _require_composite(sample_headers, require_item=True)
+    else:
+        for name in _COMPOSITE:
+            if name in sample_headers:
+                raise ValueError(
+                    f"{sample_headers[name]}: Add Order Line and Inspection Item to the weekly inputs "
+                    "to compare these inspection keys."
+                )
+    fields = _KEY + (_COMPOSITE if composite else ())
+    expected = _serial_keys(sample_rows, fields, station=False)
+    observed = _serial_keys(exports.station_rows, fields, station=True)
+    review: dict[tuple[str, ...], list[tuple[object, ...]]] = defaultdict(list)
+    planned = {
+        (row["receipt no"], row["stratum"], *(row[name] for name in _COMPOSITE if composite)): row
+        for row in exports.rows
+    }
+    inspections = {_inspection_key(pallet) for pallet in planned}
+    frozen_counts: Counter[tuple[str, ...]] = Counter()
+    for inspection, serials in expected.items():
+        for key, row in serials.items():
+            if inspection not in inspections:
+                raise ValueError(
+                    f"{row.location('grn')}: No matching inspection in {exports.plan.name}. "
+                    "Check the receipt, order line and inspection item or remove rows outside this run."
+                )
+            frozen_counts[key[:-1]] += 1
+    for pallet, row in planned.items():
+        quantity = _count(row, "planned sample (ea)")
+        frozen = frozen_counts[pallet]
+        if frozen != quantity:
+            review[_inspection_key(pallet)].append((
+                pallet[1], None, f"Frozen sample count differs from plan ({frozen:,} frozen, {quantity:,} planned)",
+                f"Plan line {row.line}",
+            ))
+    for inspection in sorted(expected.keys() | observed.keys()):
+        selected = expected.get(inspection, {})
+        checked = observed.get(inspection, {})
+        for status, serials in _serial_statuses(selected, checked)[:2]:
+            for key in sorted(serials):
+                source = f"Station line {checked[key].line}" if status == "Outside sample" else (
+                    f"Frozen list line {selected[key].line}"
+                )
+                review[inspection].append((key[1], key[-1], status, source))
+    return review
 
 
 def reconcile_serials(
@@ -60,15 +126,11 @@ def reconcile_serials(
     totals: Counter[str] = Counter()
     rows: list[tuple[object, ...]] = []
     for inspection in inspections:
-        selected = expected.get(inspection, set())
-        checked = observed.get(inspection, set())
-        if selected != checked:
+        selected = expected.get(inspection, {})
+        checked = observed.get(inspection, {})
+        if selected.keys() != checked.keys():
             needs_review += 1
-        for status, serials in (
-            ("Outside sample", checked - selected),
-            ("Not inspected", selected - checked),
-            ("Matched", selected & checked),
-        ):
+        for status, serials in _serial_statuses(selected, checked):
             totals[status] += len(serials)
             rows.extend((*serial, status) for serial in sorted(serials))
 

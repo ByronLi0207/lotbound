@@ -29,13 +29,14 @@ class _ExportCountRow(CsvRow):
 def _read_export(
     path: Path, required: tuple[str, ...], *, optional: tuple[str, ...] = (),
     aliases: Optional[dict[str, str]] = None,
+    extra_headers: Optional[dict[str, str]] = None,
 ) -> tuple[list[CsvRow], dict[str, CsvLocation]]:
     headers: dict[str, CsvLocation] = {}
     rows = list(read_unit_rows(
         path, (*_KEY, *required), optional=(*_COMPOSITE, *optional),
         aliases={"receipt no": "grn", "pallet id": "lpn", "stratum": "lpn", **(aliases or {})},
         collapse_header_spaces=True, skip_blank_rows=True, header_locations=headers,
-        allow_blank=("supplier lot",),
+        allow_blank=("supplier lot",), extra_headers=extra_headers,
     ))
     return rows, headers
 
@@ -90,22 +91,31 @@ def reconcile_receiving(
     return report
 
 
-def reconcile_weekly_exports(wms_path: Path, station_path: Path, plan_path: Path) -> _WeeklyExports:
+def reconcile_weekly_exports(
+    wms_path: Path, station_path: Path, plan_path: Path, *,
+    frozen_samples: Optional[Path] = None, include_failures: bool = False,
+) -> _WeeklyExports:
     """Read a weekly snapshot and keep valid short samples for the handoff."""
-    counts = _reconcile(wms_path, station_path, plan_path, for_weekly=True)
+    counts = _reconcile(
+        wms_path, station_path, plan_path, for_weekly=True,
+        frozen_samples=frozen_samples, include_failures=include_failures,
+    )
     assert isinstance(counts, _WeeklyExports)
     return counts
 
 
 def _reconcile(
     wms_path: Path, station_path: Path, plan_path: Path, *, for_weekly: bool,
+    frozen_samples: Optional[Path] = None, include_failures: bool = False,
 ) -> Union[_Reconciliation, _WeeklyExports]:
     wms_rows, wms_headers = _read_export(
         wms_path, ("sku", "qty (ea)"), optional=("supplier lot",),
         aliases={"part no": "sku", "population": "qty (ea)", "lot size (ea)": "qty (ea)"},
     )
+    extra_headers: dict[str, str] = {}
     station_rows, station_headers = _read_export(
         station_path, ("serial number", "result"), optional=("inspection date",),
+        extra_headers=extra_headers if frozen_samples is not None or include_failures else None,
     )
     plan_rows, plan_headers = _read_export(
         plan_path, ("sample",), optional=("population",),
@@ -216,7 +226,13 @@ def _reconcile(
                     f"{_source_cell(preset, 'sample')}: Planned sample exceeds the pallet quantity {check_qty:,}. "
                     "Check the preset sample and pallet quantity."
                 )
-            if actual > sample or (not for_weekly and active and actual < sample):
+            if frozen_samples is not None and check_qty is not None and actual > check_qty:
+                assert station is not None
+                issues.append(
+                    f"{_source_cell(station, 'lpn')}: Found {actual:,} station results for "
+                    f"{check_qty:,} units. Check the pallet quantity and station serials."
+                )
+            elif (actual > sample and frozen_samples is None) or (not for_weekly and active and actual < sample):
                 location = _source_cell(station, "lpn") if station is not None else _source_cell(preset, "sample")
                 result_label = "result" if actual == 1 else "results"
                 issues.append(
@@ -232,7 +248,7 @@ def _reconcile(
                 "receipt no": key[0], "stratum": key[1], "sku": stock["sku"],
                 "population": str(population), "planned sample (ea)": str(sample), "sample": str(actual),
                 "exceptions": str(findings[key]),
-                "reconciliation": ("In progress" if active else "Pending") if actual < sample else "Matched",
+                "reconciliation": ("In progress" if active else "Pending") if actual != sample else "Matched",
             }
             locations = {
                 "receipt no": preset.location("grn"), "stratum": preset.location("lpn"),
@@ -263,7 +279,10 @@ def _reconcile(
 
     if for_weekly:
         headers = {**plan_headers, "receipt no": plan_headers["grn"]}
-        return _WeeklyExports(weekly_rows, headers, wms_path, station_path, plan_path)
+        return _WeeklyExports(
+            weekly_rows, headers, wms_path, station_path, plan_path,
+            station_rows, extra_headers, frozen_samples, include_failures or frozen_samples is not None,
+        )
 
     rows = [*unmatched, *pending, *ready]
     noun = "row" if len(rows) == 1 else "rows"

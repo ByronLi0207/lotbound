@@ -7,6 +7,7 @@ from typing import Optional, Sequence
 from .core import AuditResult, validate_comparison, validate_tolerance
 from .display import largest_exception_allocation, nominal_percent, percent, risk_relation
 from .exchange import ARCHIVE_LABELS, ArchiveRecord
+from .weekly import _UnitTable
 
 
 _CSS = """
@@ -561,21 +562,66 @@ def render_weekly_handoff(
     *,
     title: str = "Weekly receiving handoff",
     caption: str = "Inspection decisions by receipt",
+    unit_tables: Optional[Sequence[list[_UnitTable]]] = None,
 ) -> str:
     """Render a standalone receiving table with its conclusion and metadata."""
     fields = "\n".join(
         f"        <div><dt>{escape(label)}</dt><dd><bdi>{escape(value)}</bdi></dd></div>"
         for label, value in metadata
     )
-    headings = "".join(f'<th scope="col">{escape(column)}</th>' for column in columns)
+    detail_columns = []
+    visible_columns = list(range(len(columns)))
+    if unit_tables is not None:
+        detail_columns = [
+            index for index, name in enumerate(columns)
+            if name in ("Pallet IDs", "Supplier Lot", "Inspection Date")
+        ]
+        visible_columns = [index for index in visible_columns if index not in detail_columns]
+        if columns[-1] == "Upper Bound (ea)" and all(row[-1] is None for row in rows):
+            visible_columns.pop()
+    headings = "".join(f'<th scope="col">{escape(columns[index])}</th>' for index in visible_columns)
     body = []
-    for receipt, *values in rows:
-        cells = "".join(
-            "<td></td>" if value is None else f"<td><bdi>{escape(str(value))}</bdi></td>"
-            for value in values
-        )
-        body.append(f'          <tr><th scope="row"><bdi>{escape(str(receipt))}</bdi></th>{cells}</tr>')
+    sections = []
+    signoff_styles = ""
+    cell_classes = {}
+    if unit_tables is not None:
+        cell_classes = {"Order Line": "inspection-id", "Part No": "inspection-id", "Decision": "decision-text"}
+        signoff_styles = """
+    .weekly-table tbody th[scope="row"], .weekly-table td.inspection-id { white-space: nowrap; }
+    .weekly-table td.decision-text { overflow-wrap: normal; }
+    .module .weekly-table table { min-width: 0; }
+    .module .weekly-table tbody td:nth-child(-n+2) { white-space: nowrap; }
+"""
+    for index, row in enumerate(rows, start=1):
+        receipt = f"<bdi>{escape(str(row[0]))}</bdi>"
+        if unit_tables is not None:
+            anchor = f"inspection-{index}"
+            key_columns = ("Receipt No", "Order Line", "Part No", "Inspection Item")
+            key = " / ".join(escape(str(row[columns.index(name)])) for name in key_columns if name in columns)
+            receipt = f'<a href="#{anchor}" aria-label="View details for {key}">{receipt}</a>'
+            notes = "".join(
+                f"<p>{escape(columns[column])} <bdi>{escape(str(row[column]))}</bdi></p>"
+                for column in detail_columns if row[column]
+            )
+            tables = "".join(
+                _render_weekly_unit_table(*table, f"{anchor}-table-{number}")
+                for number, table in enumerate(unit_tables[index - 1], start=1)
+            )
+            sections.append(
+                f'<section class="module" id="{anchor}" aria-labelledby="{anchor}-heading">'
+                f'<h2 id="{anchor}-heading">{key}</h2>{notes}{tables}</section>'
+            )
+        cells = []
+        for column in visible_columns[1:]:
+            value = row[column]
+            cell_class = cell_classes.get(columns[column])
+            class_attr = f' class="{cell_class}"' if cell_class is not None else ""
+            cells.append(
+                "<td></td>" if value is None else f"<td{class_attr}><bdi>{escape(str(value))}</bdi></td>"
+            )
+        body.append(f'          <tr><th scope="row">{receipt}</th>{"".join(cells)}</tr>')
     body_rows = "\n".join(body)
+    details = "" if not sections else f'\n    <div class="details">{"".join(sections)}</div>'
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -587,7 +633,7 @@ def render_weekly_handoff(
     .weekly-table {{ overflow-x: auto; }}
     .weekly-table table {{ min-width: 38rem; table-layout: auto; }}
     .weekly-table thead th {{ overflow-wrap: normal; }}
-    .weekly-table td {{ white-space: normal; overflow-wrap: anywhere; }}
+    .weekly-table td {{ white-space: normal; overflow-wrap: anywhere; }}{signoff_styles}
   </style>
 </head>
 <body>
@@ -610,8 +656,26 @@ def render_weekly_handoff(
 {body_rows}
         </tbody>
       </table>
-    </div>
+    </div>{details}
   </main>
 </body>
 </html>
 """
+
+
+def _render_weekly_unit_table(
+    title: str, columns: Sequence[str], rows: Sequence[Sequence[object]], anchor: str,
+) -> str:
+    headings = "".join(f'<th scope="col">{escape(column)}</th>' for column in columns)
+    body = "".join(
+        "<tr>" + "".join(
+            "<td></td>" if value is None else f"<td><bdi>{escape(str(value))}</bdi></td>"
+            for value in row
+        ) + "</tr>"
+        for row in rows
+    )
+    return (
+        f'<h3 id="{anchor}">{escape(title)}</h3>'
+        f'<div class="weekly-table" role="region" aria-labelledby="{anchor}" tabindex="0">'
+        f'<table aria-labelledby="{anchor}"><thead><tr>{headings}</tr></thead><tbody>{body}</tbody></table></div>'
+    )

@@ -34,8 +34,8 @@ from .inspection import (
 from .planner import plan_sample
 from .reconcile import reconcile_receiving, reconcile_weekly_exports
 from .report import render_report, render_weekly_handoff, validate_plan_label
-from .roster import reconcile_serials
-from .weekly import weekly_handoff
+from .roster import reconcile_serials, review_weekly_serials
+from .weekly import weekly_handoff, weekly_unit_cell, weekly_unit_tables
 
 
 class _StoreOnce(argparse.Action):
@@ -592,20 +592,39 @@ def _weekly_file(args: argparse.Namespace) -> None:
     if output_format not in (".csv", ".html"):
         raise ValueError(f"{args.output}: Choose a .csv or .html output file.")
     exports = None
+    serial_reviews = {}
     if args.command == "weekly-exports":
-        exports = reconcile_weekly_exports(args.wms, args.station, args.plan)
+        exports = reconcile_weekly_exports(
+            args.wms, args.station, args.plan,
+            frozen_samples=args.frozen_samples, include_failures=args.include_failures,
+        )
         counts_path = args.plan
         inputs = (args.records, args.wms, args.station, args.plan)
+        if args.frozen_samples is not None:
+            inputs += (args.frozen_samples,)
+            serial_reviews = review_weekly_serials(args.frozen_samples, exports)
     else:
         counts_path = args.counts
         inputs = (args.records, counts_path)
     conclusion, metadata, columns, rows = weekly_handoff(
         args.records, counts_path, args.alpha, receiving_details=args.receiving_details, exports=exports,
+        review_samples=frozenset(serial_reviews),
     )
+    unit_tables = None
+    if exports is not None and exports.include_failures:
+        tables = weekly_unit_tables(exports, serial_reviews)
+        key_indices = (
+            tuple(columns.index(name) for name in ("Receipt No", "Order Line", "Inspection Item"))
+            if "Order Line" in columns else (0,)
+        )
+        unit_tables = [tables.get(tuple(str(row[index]) for index in key_indices), []) for row in rows]
     if output_format == ".csv":
+        if unit_tables is not None and any(unit_tables):
+            columns += ("Unit Details",)
+            rows = [(*row, weekly_unit_cell(tables_for_row)) for row, tables_for_row in zip(rows, unit_tables)]
         text = "\ufeff" + _workflow_csv(columns, rows, lineterminator="\r\n")
     else:
-        text = render_weekly_handoff(conclusion, metadata, columns, rows)
+        text = render_weekly_handoff(conclusion, metadata, columns, rows, unit_tables=unit_tables)
     _write_outputs(
         [(args.output, text)], protected=inputs,
         publish=lambda staged, path: _publish_new_workflow_csv(staged, path, "Weekly handoff file"),
@@ -796,6 +815,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     weekly_exports.add_argument("wms", type=Path, help="WMS CSV with pallet quantities")
     weekly_exports.add_argument("station", type=Path, help="station CSV with one result per inspected serial")
     weekly_exports.add_argument("plan", type=Path, help="preset pallet sample CSV")
+    weekly_exports.add_argument("--frozen-samples", action=_StoreOnce, type=Path,
+                                help="compare the frozen serial CSV and include unit details in the handoff")
+    weekly_exports.add_argument("--include-failures", action="store_true",
+                                help="include failed serials and their station measurements")
     weekly_exports.set_defaults(receiving_details=False)
     for command in (weekly, weekly_exports):
         command.add_argument("--alpha", action=_StoreOnce, type=_decimal_alpha, default=DEFAULT_ALPHA,

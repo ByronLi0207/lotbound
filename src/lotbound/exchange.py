@@ -152,8 +152,9 @@ def read_unit_rows(
     collapse_header_spaces: bool = False, aliases: Optional[dict[str, str]] = None,
     skip_blank_rows: bool = False, allow_blank: tuple[str, ...] = (),
     header_locations: Optional[dict[str, CsvLocation]] = None,
+    extra_headers: Optional[dict[str, str]] = None,
 ) -> Iterator[CsvRow]:
-    """Stream required fields and present optional columns with their source locations."""
+    """Stream named fields and their locations. Collect extra columns on request."""
     with path.open("r", encoding="utf-8-sig", errors="surrogateescape", newline="") as stream:
         record: list[str] = []
         reader = csv.reader(_track_record_lines(iter(stream), record), skipinitialspace=True, strict=True)
@@ -200,6 +201,10 @@ def read_unit_rows(
                             for name, index in columns.items()
                         )
                     fields += tuple(name for name in optional if name in columns)
+                    if extra_headers is not None:
+                        extra_headers.update(
+                            (name, row[index].strip()) for name, index in columns.items() if name not in fields
+                        )
                     continue
                 if len(row) > len(header):
                     raise ValueError(
@@ -216,6 +221,11 @@ def read_unit_rows(
                             f"missing field. Enter a value in the {name!r} column."
                         )
                     values[name] = value
+                if extra_headers is not None:
+                    for name in extra_headers:
+                        index = columns[name]
+                        if index < len(row) and row[index].strip():
+                            values[name] = row[index].strip()
                 yield CsvRow(path, line, columns, values)
         except csv.Error as error:
             raise ValueError(f"{path}: {_invalid_workflow_csv(line, record, error)}") from None

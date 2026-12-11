@@ -63,7 +63,7 @@ After installing, run these commands from the root of the clone. Use fresh outpu
 | [Hand off a week of receipts](docs/guide.md#hand-off-a-week-of-receipts) | `lotbound weekly examples/receiving-week-records.csv examples/receiving-week-counts.csv --alpha 0.05 --output build/receiving-week.csv` |
 | [Plan a spot check with real SECOM data](docs/case-secom.md#plan-from-the-supplied-population) | `lotbound plan examples/secom-population.csv --tolerance-count 78` |
 
-See how to [archive a receiving inspection](docs/case-receiving.md#archive-a-receiving-inspection), [verify a warehouse certificate](docs/guide.md#verify-a-warehouse-certificate), [reconcile weekly receiving exports](docs/guide.md#reconcile-weekly-receiving-exports), or [keep inspections in progress in the handoff](docs/guide.md#keep-inspections-in-progress-at-the-weekly-cutoff).
+See how to [archive a receiving inspection](docs/case-receiving.md#archive-a-receiving-inspection), [verify a warehouse certificate](docs/guide.md#verify-a-warehouse-certificate), [reconcile weekly receiving exports](docs/guide.md#reconcile-weekly-receiving-exports), [keep inspections in progress in the handoff](docs/guide.md#keep-inspections-in-progress-at-the-weekly-cutoff), or [check the frozen sample in the weekly handoff](docs/guide.md#check-the-frozen-sample-in-the-weekly-handoff).
 
 The [usage guide](docs/guide.md) has full commands and example output.
 See the [Python API](docs/python-api.md) for library use and the [method notes](docs/method.md) for the derivation and independent R checks.

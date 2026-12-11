@@ -24,12 +24,14 @@ _INSUFFICIENT = "Insufficient evidence for the exception limit"
 _IN_PROGRESS = "Inspection in progress"
 _PENDING = "Inspection pending"
 _SUPPORTS = "Supports the exception limit"
+_REVIEW = "Review frozen sample"
 _COLUMNS = (
     "Receipt No", "Part No", "Inspection Item", "Decision", "Inspected",
     "Exceptions", "Exception Limit (ea)", "Upper Bound (ea)",
 )
 _ReceiptSummary = tuple[str, str, str, str, int, int, int, Optional[int]]
 _InspectionKey = tuple[str, ...]
+_UnitTable = tuple[str, tuple[str, ...], list[tuple[object, ...]]]
 
 
 @dataclass(frozen=True)
@@ -39,6 +41,51 @@ class _WeeklyExports:
     wms: Path
     station: Path
     plan: Path
+    station_rows: list[CsvRow]
+    station_fields: dict[str, str]
+    frozen_samples: Optional[Path]
+    include_failures: bool
+
+
+def weekly_unit_tables(
+    exports: _WeeklyExports, serial_reviews: dict[_InspectionKey, list[tuple[object, ...]]],
+) -> dict[_InspectionKey, list[_UnitTable]]:
+    """Keep out-of-sample, uninspected and failed units with their inspection."""
+    tables: dict[_InspectionKey, list[_UnitTable]] = defaultdict(list)
+    for key, rows in serial_reviews.items():
+        tables[key].append(("Serial differences", ("LPN", "Serial Number", "Status", "Source"), rows))
+    failures: dict[_InspectionKey, list[CsvRow]] = defaultdict(list)
+    for row in exports.station_rows:
+        if row["result"].casefold() == "fail":
+            key = (row["grn"], *(row[name] for name in (_LINE, _ITEM) if name in row.values))
+            failures[key].append(row)
+    for key, rows in failures.items():
+        fields = [name for name in exports.station_fields if any(name in row.values for row in rows)]
+        names = ("LPN", "Serial Number", *(exports.station_fields[name] for name in fields), "Station Line")
+        values = [
+            (row["lpn"], row["serial number"], *(row.values.get(name) for name in fields), row.line)
+            for row in rows
+        ]
+        tables[key].append(("Failed units", names, values))
+    return tables
+
+
+def weekly_unit_cell(tables: list[_UnitTable]) -> str:
+    """Put the detail rows in one CSV cell to keep one main row per inspection."""
+    lines = []
+    for title, columns, rows in tables:
+        if title == "Serial differences":
+            for lpn, serial, status, source in rows:
+                parts = [str(status), f"LPN {lpn}"]
+                if serial is not None:
+                    parts.append(f"Serial Number {serial}")
+                lines.append(" | ".join((*parts, str(source))))
+        else:
+            for lpn, serial, *values, line in rows:
+                measurements = (f"{name}: {value}" for name, value in zip(columns[2:-1], values) if value is not None)
+                lines.append(" | ".join(("FAIL", f"LPN {lpn}", f"Serial Number {serial}", *measurements,
+                                         f"Station line {line}")))
+    return "\n".join(lines)
 
 
 def _count(row: CsvRow, column: str) -> int:
@@ -58,7 +105,7 @@ def _count(row: CsvRow, column: str) -> int:
 
 def _summarize_receipt(
     key: _InspectionKey, record: CsvRow, details: list[CsvRow], counts_path: Path, alpha: Fraction,
-    *, using_exports: bool,
+    *, using_exports: bool, review_sample: bool = False,
 ) -> tuple[_ReceiptSummary, int, int]:
     if not details:
         fix = (
@@ -114,7 +161,15 @@ def _summarize_receipt(
         raise ValueError(f"{record.location(_LIMIT)}: {error} Check the preset exception limit.") from None
 
     upper = None
-    if findings:
+    if review_sample:
+        decision = _REVIEW
+        if findings:
+            decision += f" ({_FOLLOW.lower()})"
+        elif not inspected:
+            decision += f" ({_PENDING.lower()})"
+        elif inspected < planned:
+            decision += f" ({_IN_PROGRESS.lower()})"
+    elif findings:
         decision = _FOLLOW
     elif using_exports and 0 < inspected < planned:
         decision = _IN_PROGRESS
@@ -145,6 +200,7 @@ def _inspection_key(row: CsvRow) -> _InspectionKey:
 def weekly_handoff(
     records_path: Path, counts_path: Path, alpha: Fraction, *, receiving_details: bool = False,
     exports: Optional[_WeeklyExports] = None,
+    review_samples: frozenset[_InspectionKey] = frozenset(),
 ) -> tuple[str, list[tuple[str, str]], tuple[str, ...], list[tuple[object, ...]]]:
     """Join weekly inputs on their inspection keys and order the handoff by decision."""
     records: dict[_InspectionKey, CsvRow] = {}
@@ -231,12 +287,14 @@ def weekly_handoff(
             "Lot Size (ea)", "Exceptions (ea)", "Exception Limit (ea)", "Upper Bound (ea)",
         )
     groups: dict[str, list[tuple[object, ...]]] = {
-        label: [] for label in (_FOLLOW, _IN_PROGRESS, _INSUFFICIENT, _PENDING, _SUPPORTS)
+        label: [] for label in (_FOLLOW, _REVIEW, _IN_PROGRESS, _INSUFFICIENT, _PENDING, _SUPPORTS)
     }
+    in_progress = 0
     for key, record in records.items():
         pallets = details[key]
         summary, lot_size, planned = _summarize_receipt(
             key, record, pallets, counts_path, alpha, using_exports=exports is not None,
+            review_sample=key in review_samples,
         )
         receipt, part, item, decision, inspected, findings, limit, upper = summary
         result_row: tuple[object, ...] = summary
@@ -249,14 +307,18 @@ def weekly_handoff(
                 identifiers += ("; ".join(lots),)
             progress = (planned,) if exports is not None else ()
             result_row = (*identifiers, dates[key], decision, inspected, *progress, lot_size, findings, limit, upper)
-        groups[decision].append(result_row)
+        groups[_REVIEW if key in review_samples else decision].append(result_row)
+        in_progress += decision == _IN_PROGRESS or decision == f"{_REVIEW} ({_IN_PROGRESS.lower()})"
     follow_up = len(records) - len(groups[_SUPPORTS])
     verb = "needs" if follow_up == 1 else "need"
     kind = "inspection" if composite else "receipt"
     plural = "s" if len(records) != 1 else ""
     conclusion = f"{follow_up:,} of {len(records):,} {kind}{plural} {verb} follow-up."
-    if groups[_IN_PROGRESS]:
-        conclusion += f" {len(groups[_IN_PROGRESS]):,} in progress."
+    if in_progress:
+        conclusion += f" {in_progress:,} in progress."
+    if review_samples:
+        review_verb = "needs" if len(review_samples) == 1 else "need"
+        conclusion += f" {len(review_samples):,} {review_verb} frozen sample review."
     try:
         installed_version = version("lotbound")
     except PackageNotFoundError:
@@ -268,6 +330,8 @@ def weekly_handoff(
             ("WMS export", exports.wms.name), ("Station results", exports.station.name),
             ("Preset samples", exports.plan.name),
         ]
+        if exports.frozen_samples is not None:
+            sources.append(("Frozen sample list", exports.frozen_samples.name))
     metadata = [
         ("LotBound version", installed_version),
         ("Inspection records", records_path.name),
@@ -276,8 +340,11 @@ def weekly_handoff(
         ("Count unit", "ea"),
         ("Nominal confidence", nominal_percent(1 - alpha)),
     ]
+    include_unit_details = exports is not None and exports.include_failures
+    if include_unit_details:
+        metadata.append(("Risk threshold (alpha)", nominal_percent(alpha)))
     rows = [row for group in groups.values() for row in group]
-    if receiving_details and all(row[-1] is None for row in rows):
+    if receiving_details and not include_unit_details and all(row[-1] is None for row in rows):
         columns = columns[:-1]
         rows = [row[:-1] for row in rows]
     return conclusion, metadata, columns, rows
