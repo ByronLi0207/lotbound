@@ -621,8 +621,12 @@ def _compare_files(args: argparse.Namespace) -> None:
     comparison_label = (
         "Comparison" if args.comparison_label is None else validate_plan_label(args.comparison_label)
     )
-    primary_plan = read_plan_file(args.primary)
-    comparison_plan = read_plan_file(args.comparison)
+    hint = (
+        "For proposed designs, use 'lotbound assess' with --tolerance-count. "
+        "For an observation CSV, add the recorded 'exceptions' counts."
+    )
+    primary_plan = read_plan_file(args.primary, missing_exceptions_hint=hint)
+    comparison_plan = read_plan_file(args.comparison, missing_exceptions_hint=hint)
     _check_comparison_files(primary_plan, comparison_plan, args.primary, args.comparison)
     tolerance = args.tolerance_count
     if tolerance is not None:

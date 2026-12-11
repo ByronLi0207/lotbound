@@ -271,7 +271,7 @@ Checklist ready for lot RCV-241017-06: 5 of 10 units.
 Share build/checklist.csv with the inspection team.
 ```
 
-The frame and checklist use `lot_id,stratum,unit_id` for one lot with unique unit IDs. The draw selects units at random within each stratum and selects each unit at most once. Keep the frame, design, and seed to repeat the draw, even if the rows are reordered. Use `--details` for per-stratum counts. For a workflow with real manufacturing records, see the [SECOM line-test case](case-secom.md). For a zero-finding audit of a public data catalog, see the [USGS earthquake case](case-usgs.md).
+The frame and checklist use `lot_id,stratum,unit_id` for one lot with unique unit IDs. The draw selects units at random within each stratum and selects each unit at most once. Keep the frame, design, and seed to repeat the draw, even if the rows are reordered. Use `--details` for per-stratum counts. For a workflow with real manufacturing records, see the [SECOM line-test case](case-secom.md). For a zero-finding audit of a public data catalog, see the [USGS earthquake case](case-usgs.md). For a comparison of sample plans before a catalog import, see the [USDA Foundation Foods case](case-foundation-foods.md).
 
 ### Tally the checklist results
 

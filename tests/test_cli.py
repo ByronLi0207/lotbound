@@ -639,6 +639,22 @@ def test_assess_rejects_an_observation_csv(tmp_path, capsys):
     assert "CSV header" in capsys.readouterr().err
 
 
+def test_compare_points_design_users_to_assess(tmp_path, capsys):
+    header = "stratum,population,sample\n"
+    first = plan_file(tmp_path, "Front,5,2\n", header, filename="first-design.csv")
+    second = plan_file(tmp_path, "Front,5,3\n", header, filename="second-design.csv")
+
+    with pytest.raises(SystemExit) as exc:
+        main(["compare", str(first), str(second), "--tolerance-count", "3"])
+
+    assert exc.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert f"{first}: CSV header at line 1, column 'exceptions': missing required header." in captured.err
+    assert "use 'lotbound assess' with --tolerance-count" in captured.err
+    assert "add the recorded 'exceptions' counts" in captured.err
+
+
 def test_compare_json_and_html_use_the_explicit_labels(tmp_path, capsys):
     plan = plan_file(tmp_path, "Front,5,4,0\nBack,5,1,0\n")
     other = plan_file(tmp_path, "Front,5,3,0\nBack,5,2,0\n", filename="other.csv")

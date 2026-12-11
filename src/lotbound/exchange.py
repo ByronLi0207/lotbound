@@ -242,6 +242,7 @@ def _read_text(path: Path, limit: int) -> str:
 def _read_strata_csv(
     stream: TextIO, required: list[str], observations: Optional[list[int]] = None,
     *, locations: Optional[_DesignLocations] = None, lot: Optional[_LotColumn] = None,
+    missing_exceptions_hint: Optional[str] = None,
 ) -> tuple[Stratum, ...]:
     source = iter(stream)
     first_line = next(source, "").removeprefix("\ufeff")
@@ -284,9 +285,12 @@ def _read_strata_csv(
             columns[name] = index
         for name in required:
             if name not in columns:
+                fix = f"Add a {name!r} column."
+                if name == "exceptions" and missing_exceptions_hint is not None:
+                    fix = missing_exceptions_hint
                 raise ValueError(
                     f"CSV header at line {header_line}, column {name!r}: "
-                    f"missing required header. Add a {name!r} column."
+                    f"missing required header. {fix}"
                 )
             if locations is not None:
                 locations.headers[name] = CsvLocation(locations.path, header_line, columns[name] + 1, name)
@@ -411,12 +415,16 @@ def read_plan(stream: TextIO) -> tuple[Stratum, ...]:
 def _read_strata_file(
     path: Path, required: list[str], observations: Optional[list[int]] = None,
     *, locations: Optional[_DesignLocations] = None, lot: Optional[_LotColumn] = None,
+    missing_exceptions_hint: Optional[str] = None,
 ) -> tuple[Stratum, ...]:
     try:
         raw = _read_bytes(path, _CSV_BYTES)
         encoding_errors = "strict" if locations is None else "surrogateescape"
         stream = StringIO(raw.decode("utf-8", errors=encoding_errors), newline="")
-        return _read_strata_csv(stream, required, observations, locations=locations, lot=lot)
+        return _read_strata_csv(
+            stream, required, observations, locations=locations, lot=lot,
+            missing_exceptions_hint=missing_exceptions_hint,
+        )
     except UnicodeDecodeError as error:
         raise UnicodeDecodeError(
             error.encoding, error.object, error.start, error.end,
@@ -426,8 +434,8 @@ def _read_strata_file(
         raise ValueError(f"{path}: {error}") from error
 
 
-def read_plan_file(path: Path) -> tuple[Stratum, ...]:
-    return _read_strata_file(path, _PLAN_HEADER)
+def read_plan_file(path: Path, *, missing_exceptions_hint: Optional[str] = None) -> tuple[Stratum, ...]:
+    return _read_strata_file(path, _PLAN_HEADER, missing_exceptions_hint=missing_exceptions_hint)
 
 
 def read_observations_file(
