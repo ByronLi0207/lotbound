@@ -356,7 +356,7 @@ Inspection reconciled for lot RCV-241017-06: 5 units checked, 0 exceptions.
 Inspection counts written to build/observations.csv.
 ```
 
-For a scanner export, use `--result-columns` to map missing headers, keeping `ok` and `exception` as the result values. Each mapping is used only if the corresponding standard header is absent.
+For a scanner export, use `--result-columns` to map missing headers. Each mapping is used only if the corresponding standard header is absent.
 
 ```sh
 lotbound tally build/checklist.csv examples/unit-results-export.csv --design examples/design.csv \
@@ -382,6 +382,37 @@ Inspection reconciled for lot RCV-241017-06: 5 units checked, 0 exceptions.
 Inspection counts written to build/observations-with-lot.csv.
 lot_id,stratum,population,sample,exceptions
 RCV-241017-06,Front,5,4,0
+```
+
+### Hand off cold-room label discrepancies
+
+Use `--pass-fail` when the scanner records `PASS` and `FAIL` (case-insensitive). The standard `ok` and `exception` values still work.
+For a separate follow-up CSV, use `--exceptions-only` with a fresh output path and repeat `--keep-column` for the checklist fields the team needs. LotBound reconciles every checked unit before writing one row per exception in checklist order, or a header alone when there are no findings.
+
+```sh
+frame='lot_id=Count Journal,stratum=Zone,unit_id=License Plate'
+results='lot_id=Count Journal,unit_id=License Plate,result=Check status'
+lotbound plan examples/cold-stock.csv --from-frame --frame-columns "$frame" \
+  --alpha 0.05 --tolerance-count 3 --design-out build/cold-design.csv
+lotbound draw examples/cold-stock.csv build/cold-design.csv --frame-columns "$frame" --seed 53 \
+  --keep-column 'Item number' --keep-column 'Batch number' --keep-column 'Best before date' \
+  --keep-column Location --output build/cold-checklist.csv
+lotbound tally build/cold-checklist.csv examples/label-checks.csv --design build/cold-design.csv \
+  --result-columns "$results" --pass-fail --include-lot-id --output build/cold-observations.csv
+lotbound tally build/cold-checklist.csv examples/label-checks.csv --design build/cold-design.csv \
+  --result-columns "$results" --pass-fail --exceptions-only --keep-column 'Item number' \
+  --keep-column 'Batch number' --keep-column 'Best before date' --keep-column Location \
+  --output build/cold-follow-up.csv
+cat build/cold-follow-up.csv
+```
+
+```text
+Exceptions found. Follow your inspection procedure.
+Inspection reconciled for lot CHILL-W50: 8 units checked, 2 exceptions.
+Inspection exceptions written to build/cold-follow-up.csv.
+lot_id,stratum,unit_id,Item number,Batch number,Best before date,Location
+CHILL-W50,Chill-A,00000006,000618,DIP-261205-B,2026-12-17,Chill-A-03
+CHILL-W50,Chill-B,00000011,000472,YOG-261204-A,2026-12-15,Chill-B-06
 ```
 
 ### Audit the checklist counts
@@ -650,7 +681,7 @@ Use UTF-8 CSV. Population, design, and observation files can be up to 128 KiB. U
 - For `plan`, use `stratum,population`.
 - For `assess`, use `stratum,population,sample`. Remove the `exceptions` column from design files.
 - For `audit` and `compare`, use `stratum,population,sample,exceptions`.
-- For the frame and checklist, use `lot_id,stratum,unit_id`. Use `unit_id,result` for checklist results, with `ok` or `exception`. If the results include `lot_id`, it must match the checklist in every row.
+- For the frame and checklist, use `lot_id,stratum,unit_id`. Use `unit_id,result` for checklist results, with `ok` or `exception` by default. If the results include `lot_id`, it must match the checklist in every row.
 
 Fill in each required field. Header order, case, and surrounding whitespace can vary. With `audit --design`, an optional `lot_id` must be consistent in every row. When both files include it, their IDs must match. Other extra named columns are ignored. Use whole counts. In quoted numbers such as `"1,200.00"`, commas mark thousands and a period marks the decimal point.
 

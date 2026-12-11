@@ -466,6 +466,85 @@ def test_tally_mapped_results_reject_invalid_columns_without_output(tmp_path, ca
     assert not observations.exists()
 
 
+def test_tally_reads_pass_fail_label_checks_without_rewriting(tmp_path, capsys):
+    design = write_csv(tmp_path, "design.csv", "stratum,population,sample\nChill-A,8,3\n")
+    checklist = write_csv(
+        tmp_path, "checklist.csv", "lot_id,stratum,unit_id\n"
+        "CHILL-W50,Chill-A,00000001\nCHILL-W50,Chill-A,00000002\nCHILL-W50,Chill-A,00000006\n",
+    )
+    results = write_csv(
+        tmp_path, "label-checks.csv", "\ufeffCount Journal,License Plate,Check status\r\n"
+        "CHILL-W50,00000006,FAIL\r\nCHILL-W50,00000002,Pass\r\nCHILL-W50,00000001,ok\r\n",
+    )
+    observations = tmp_path / "observations.csv"
+    mapping = ("--result-columns", "lot_id=Count Journal,unit_id=License Plate,result=Check status")
+
+    with pytest.raises(SystemExit) as error:
+        tally(checklist, results, design, observations, *mapping)
+    assert error.value.code == 2
+    assert "Use 'ok' or 'exception', received 'FAIL'." in capsys.readouterr().err
+    assert not observations.exists()
+
+    assert tally(checklist, results, design, observations, *mapping, "--pass-fail") == 0
+    assert observations.read_text(encoding="utf-8").splitlines() == [
+        "stratum,population,sample,exceptions", "Chill-A,8,3,1",
+    ]
+    exact = write_csv(
+        tmp_path, "exact-header.csv", "Count Journal,License Plate,Check status,result\n"
+        "CHILL-W50,00000006,PASS,Hold\nCHILL-W50,00000002,PASS,ok\nCHILL-W50,00000001,PASS,ok\n",
+    )
+    rejected = tmp_path / "rejected.csv"
+    with pytest.raises(SystemExit) as error:
+        tally(checklist, exact, design, rejected, *mapping, "--pass-fail")
+    assert error.value.code == 2
+    assert "column 4 ('result')" in capsys.readouterr().err
+    assert not rejected.exists()
+
+
+def test_tally_exports_reconciled_exception_units_with_checklist_columns(tmp_path, capsys):
+    design = write_csv(tmp_path, "design.csv", "stratum,population,sample\nChill-A,8,2\nChill-B,8,1\n")
+    checklist = write_csv(
+        tmp_path, "checklist.csv",
+        'lot_id,stratum,unit_id,Item number,Batch number,Best before date,Location\n'
+        'CHILL-W50,Chill-A,00000006,000618,DIP-261205-B,2026-12-17,"Chill-A, 03"\n'
+        'CHILL-W50,Chill-A,00000007,000618,DIP-261205-B,2026-12-17,Chill-A-04\n'
+        'CHILL-W50,Chill-B,00000011,000472,YOG-261204-A,2026-12-15,Chill-B-06\n',
+    )
+    results = write_csv(
+        tmp_path, "results.csv", "unit_id,result\n00000011,exception\n00000007,ok\n00000006,exception\n",
+    )
+    output = tmp_path / "follow-up.csv"
+    options = (
+        "--exceptions-only", "--keep-column", "Item number", "--keep-column", "Batch number",
+        "--keep-column", "Best before date", "--keep-column", "Location",
+    )
+
+    assert tally(checklist, results, design, output, *options) == 0
+    full_export = output.read_bytes()
+    assert full_export.decode("utf-8").splitlines() == [
+        "lot_id,stratum,unit_id,Item number,Batch number,Best before date,Location",
+        'CHILL-W50,Chill-A,00000006,000618,DIP-261205-B,2026-12-17,"Chill-A, 03"',
+        "CHILL-W50,Chill-B,00000011,000472,YOG-261204-A,2026-12-15,Chill-B-06",
+    ]
+    with pytest.raises(SystemExit) as error:
+        tally(checklist, results, design, output, *options)
+    assert error.value.code == 2
+    assert output.read_bytes() == full_export
+
+    incomplete = write_csv(tmp_path, "incomplete.csv", "unit_id,result\n00000006,exception\n")
+    rejected = tmp_path / "rejected.csv"
+    with pytest.raises(SystemExit) as error:
+        tally(checklist, incomplete, design, rejected, *options)
+    assert error.value.code == 2
+    assert "Missing inspection result" in capsys.readouterr().err
+    assert not rejected.exists()
+
+    clear = write_csv(tmp_path, "clear.csv", "unit_id,result\n00000011,ok\n00000007,ok\n00000006,ok\n")
+    empty = tmp_path / "empty.csv"
+    assert tally(checklist, clear, design, empty, *options) == 0
+    assert empty.read_bytes() == full_export.splitlines(keepends=True)[0]
+
+
 def test_tally_uses_singular_exception_for_one_finding(tmp_path, capsys):
     design = write_csv(tmp_path, "design.csv", "stratum,population,sample\nFront,3,2\n")
     checklist = write_csv(

@@ -31,7 +31,7 @@ from .exchange import (
 from .handoff import publish_audit_directory
 from .inspection import (
     OBSERVATION_COLUMNS, RESULT_COLUMNS, UNIT_COLUMNS, draw_checklist, read_frame_populations, read_receipt_details,
-    tally_results,
+    tally_checklist, tally_results,
 )
 from .planner import plan_sample
 from .reconcile import reconcile_receiving, reconcile_weekly_exports
@@ -404,13 +404,18 @@ def _publish_new_workflow_csv(staged: Path, path: Path, label: str) -> None:
         raise ValueError(f"{label} already exists: {path}. Choose a new --output path.") from error
 
 
-def _draw_file(args: argparse.Namespace) -> None:
-    column_labels = tuple(label.strip() for label in args.keep_column)
+def _kept_unit_columns(labels: Sequence[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    column_labels = tuple(label.strip() for label in labels)
     columns = tuple(label.casefold() for label in column_labels)
     if any(not label.isprintable() for label in column_labels):
         raise ValueError("--keep-column requires a nonblank, printable CSV header.")
     if len(set(UNIT_COLUMNS + columns)) != len(UNIT_COLUMNS) + len(columns):
         raise ValueError("--keep-column requires distinct headers outside lot_id, stratum and unit_id.")
+    return column_labels, columns
+
+
+def _draw_file(args: argparse.Namespace) -> None:
+    column_labels, columns = _kept_unit_columns(args.keep_column)
     lot, population, counts, units = draw_checklist(
         args.frame, args.design, args.seed, keep_columns=columns, frame_columns=args.frame_columns,
     )
@@ -429,10 +434,21 @@ def _draw_file(args: argparse.Namespace) -> None:
 
 
 def _tally_file(args: argparse.Namespace) -> None:
-    lot, rows = tally_results(args.checklist, args.results, args.design, result_columns=args.result_columns)
+    if args.keep_column and not args.exceptions_only:
+        raise ValueError("tally --keep-column requires --exceptions-only.")
+    column_labels, columns = _kept_unit_columns(args.keep_column)
+    lot, rows, exception_rows = tally_checklist(
+        args.checklist, args.results, args.design, result_columns=args.result_columns,
+        pass_fail=args.pass_fail, exceptions_only=args.exceptions_only, keep_columns=columns,
+    )
     header = OBSERVATION_COLUMNS
     output_rows: Iterable[Sequence[object]] = rows
-    if args.include_lot_id:
+    label = "Inspection counts"
+    if args.exceptions_only:
+        header = (*UNIT_COLUMNS, *column_labels)
+        output_rows = exception_rows
+        label = "Inspection exceptions"
+    elif args.include_lot_id:
         if lot is None:
             raise ValueError(f"{args.checklist}: Use a checklist with at least one selected unit to include its lot ID.")
         header = ("lot_id", *header)
@@ -440,7 +456,7 @@ def _tally_file(args: argparse.Namespace) -> None:
     _write_outputs(
         [(args.output, _workflow_csv(header, output_rows))],
         protected=(args.checklist, args.results, args.design),
-        publish=lambda staged, path: _publish_new_workflow_csv(staged, path, "Inspection counts file"),
+        publish=lambda staged, path: _publish_new_workflow_csv(staged, path, f"{label} file"),
     )
     inspected = sum(sample for _, _, sample, _ in rows)
     findings = sum(exceptions for _, _, _, exceptions in rows)
@@ -449,7 +465,7 @@ def _tally_file(args: argparse.Namespace) -> None:
         print("Exceptions found. Follow your inspection procedure.")
     finding_label = "exception" if findings == 1 else "exceptions"
     print(f"Inspection reconciled{lot_label}: {inspected:,} units checked, {findings:,} {finding_label}.")
-    print(f"Inspection counts written to {args.output}.")
+    print(f"{label} written to {args.output}.")
     if args.details:
         print("Results by stratum:")
         for name, population, sample, exceptions in rows:
@@ -863,13 +879,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     tally.add_argument("checklist", type=Path, help="checklist CSV from draw")
     tally.add_argument("results", type=Path, help="results CSV with unit_id, result and optional lot_id")
     tally.add_argument("--design", type=Path, required=True, help="same design CSV used with draw")
-    tally.add_argument("--output", type=Path, required=True, help="write the observations CSV for audit")
+    tally.add_argument("--output", type=Path, required=True, help="write a new observations or exceptions CSV")
     tally.add_argument("--details", action="store_true", help="show per-stratum counts")
-    tally.add_argument("--include-lot-id", action="store_true", help="include the checklist lot ID in every output row")
+    tally.add_argument("--include-lot-id", action="store_true", help="include the checklist lot ID in observations")
     tally.add_argument(
         "--result-columns", action=_StoreOnce, type=partial(_column_mapping, fields=(*RESULT_COLUMNS, "lot_id")),
         metavar="FIELD=HEADER,...", help="map missing unit_id, result or lot_id headers in the results CSV",
     )
+    tally.add_argument("--pass-fail", action="store_true", help="also read PASS and FAIL as ok and exception")
+    tally.add_argument("--exceptions-only", action="store_true",
+                       help="write one row per failed unit instead of observations")
+    tally.add_argument("--keep-column", action="append", default=[], metavar="HEADER",
+                       help="copy a named checklist column with --exceptions-only (repeatable)")
     tally.set_defaults(handler=_tally_file)
     run = commands.add_parser("audit", help="Review inspection observations and compute a bound after zero findings.")
     run.add_argument("plan", metavar="observations", type=Path,

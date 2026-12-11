@@ -168,9 +168,20 @@ def draw_checklist(
 def tally_results(
     checklist: Path, results: Path, design: Path, *, result_columns: Optional[dict[str, str]] = None,
 ) -> tuple[Optional[str], list[tuple[str, int, int, int]]]:
-    strata, lot_id, units = _read_lot_units(checklist, design, "sample")
+    lot_id, counts, _ = tally_checklist(checklist, results, design, result_columns=result_columns)
+    return lot_id, counts
+
+
+def tally_checklist(
+    checklist: Path, results: Path, design: Path, *, result_columns: Optional[dict[str, str]] = None,
+    pass_fail: bool = False, exceptions_only: bool = False, keep_columns: tuple[str, ...] = (),
+) -> tuple[Optional[str], list[tuple[str, int, int, int]], list[tuple[str, ...]]]:
+    """Reconcile all results before returning counts and any requested exception rows."""
+    strata, lot_id, units = _read_lot_units(checklist, design, "sample", keep_columns=keep_columns)
     seen: dict[str, CsvLocation] = {}
     exceptions: Counter[str] = Counter()
+    failed_units: set[str] = set()
+    aliases = {"pass": "ok", "fail": "exception"} if pass_fail else {}
     for row in read_unit_rows(results, RESULT_COLUMNS, optional=("lot_id",), fallback_headers=result_columns):
         result_lot = row.values.get("lot_id")
         if lot_id is not None and result_lot is not None and result_lot != lot_id:
@@ -189,11 +200,15 @@ def tally_results(
                 f"{row.location('unit_id')}: Unit {unit!r} is outside checklist {checklist}. "
                 "Correct the ID or remove the extra result."
             )
-        result = row["result"].casefold()
+        status = row["result"].casefold()
+        result = aliases.get(status, status)
         if result not in ("ok", "exception"):
-            raise ValueError(f"{row.location('result')}: Use 'ok' or 'exception', received {row['result']!r}.")
+            allowed = "'ok', 'exception', 'pass' or 'fail'" if pass_fail else "'ok' or 'exception'"
+            raise ValueError(f"{row.location('result')}: Use {allowed}, received {row['result']!r}.")
         if result == "exception":
             exceptions[units[unit][0]] += 1
+            if exceptions_only:
+                failed_units.add(unit)
         seen[unit] = row.location("unit_id")
 
     for unit, (_, location, _) in units.items():
@@ -202,4 +217,11 @@ def tally_results(
                 f"{location}: Missing inspection result for {unit!r} in {results}. "
                 "Add one row for this unit with its recorded result."
             )
-    return lot_id, [(s.name, s.population, s.sample, exceptions[s.name]) for s in strata]
+    counts = [(s.name, s.population, s.sample, exceptions[s.name]) for s in strata]
+    exception_rows = []
+    if lot_id is not None and failed_units:
+        exception_rows = [
+            (lot_id, stratum, unit, *values)
+            for unit, (stratum, _, values) in units.items() if unit in failed_units
+        ]
+    return lot_id, counts, exception_rows
