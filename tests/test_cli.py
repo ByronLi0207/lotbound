@@ -204,10 +204,15 @@ def test_compare_shows_budgets_and_matches_reordered_strata(tmp_path, capsys):
     assert "Synthetic warehouse data" not in html
 
 
-def test_compare_rejects_different_populations_before_writing(tmp_path, capsys):
+def test_compare_rejects_different_populations_before_calculating_or_writing(tmp_path, capsys, monkeypatch):
     plan = plan_file(tmp_path, "Front,5,4,0\nBack,5,1,0\n")
     other = plan_file(tmp_path, "Back,5,3,0\nFront,6,4,0\n", filename="other.csv")
     report = tmp_path / "comparison.html"
+
+    def unexpected_audit(*args, **kwargs):
+        pytest.fail("Incompatible plans triggered the exact solver")
+
+    monkeypatch.setattr(cli, "audit", unexpected_audit)
     for output in ([], ["--report", str(report)]):
         with pytest.raises(SystemExit) as exc:
             main(["compare", str(plan), str(other)] + output)
@@ -390,31 +395,6 @@ def test_verify_rejects_unbounded_or_invalid_rational_alpha(tmp_path, capsys, al
         main(["verify", str(tmp_path / "missing.json"), "--alpha", alpha])
     assert exc.value.code == 2
     assert "alpha" in capsys.readouterr().err
-
-
-def test_verify_displays_very_large_stored_fractions_exactly(tmp_path, capsys):
-    certificate = tmp_path / "audit.json"
-    denominator = 2 ** 1100
-    result = audit([Stratum("One", 5, 2)], Fraction(1, denominator))
-    certificate.write_text(certificate_text(result), encoding="utf-8")
-
-    assert main(["verify", str(certificate), "--details"]) == 0
-    assert f"exactly 0x1/{denominator:#x}" in capsys.readouterr().out
-
-
-def test_compare_checks_the_population_before_either_exact_calculation(tmp_path, capsys, monkeypatch):
-    plan = plan_file(tmp_path, "One,5,2,0\n")
-    other = plan_file(tmp_path, "One,6,2,0\n", filename="other.csv")
-
-    def fail_if_called(*args, **kwargs):
-        raise AssertionError("Incompatible plans triggered the exact solver")
-
-    monkeypatch.setattr(cli, "audit", fail_if_called)
-    for output in ([], ["--report", str(tmp_path / "report.html")]):
-        with pytest.raises(SystemExit) as exc:
-            main(["compare", str(plan), str(other)] + output)
-        assert exc.value.code == 2
-        assert "same strata, populations" in capsys.readouterr().err
 
 
 def test_audit_labels_nominal_confidence_and_repeated_sample_coverage(tmp_path, capsys):
@@ -638,27 +618,6 @@ def test_assess_rejects_an_observation_csv(tmp_path, capsys):
     assert "CSV header" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize(("limit", "met"), [(None, None), (4, True), (3, False)])
-def test_audit_can_emit_machine_readable_tolerance_fields(tmp_path, capsys, limit, met):
-    plan = plan_file(tmp_path, "Front,5,4,0\nBack,5,1,0\n")
-    certificate = tmp_path / "audit.json"
-    args = ["audit", str(plan), "--json", "--certificate", str(certificate)]
-    if limit is not None:
-        args += ["--tolerance-count", str(limit)]
-
-    assert main(args) == 0
-
-    result = json.loads(capsys.readouterr().out)
-    assert result["upper_bound"] == 4
-    assert result["first_excluded"] == 5
-    assert result["alpha"] == "1/20"
-    assert result["tolerance_count"] == limit
-    assert result["tolerance_met"] is met
-    record = json.loads(certificate.read_text(encoding="utf-8"))
-    assert record["schema_version"] == (1 if limit is None else 2)
-    assert record.get("tolerance_count") == limit
-
-
 def test_compare_json_and_html_use_the_explicit_labels(tmp_path, capsys):
     plan = plan_file(tmp_path, "Front,5,4,0\nBack,5,1,0\n")
     other = plan_file(tmp_path, "Front,5,3,0\nBack,5,2,0\n", filename="other.csv")
@@ -711,11 +670,19 @@ def test_verify_json_agrees_with_audit_summary(tmp_path, capsys, limit, met):
 
     assert main(["audit", str(plan), "--json", "--certificate", str(certificate), *tolerance]) == 0
     audit_summary = json.loads(capsys.readouterr().out)
+    assert audit_summary["upper_bound"] == 4
+    assert audit_summary["first_excluded"] == 5
+    assert audit_summary["alpha"] == "1/20"
+    assert audit_summary["tolerance_count"] == limit
+    assert audit_summary["tolerance_met"] is met
+    record = json.loads(certificate.read_text(encoding="utf-8"))
+    assert record["schema_version"] == (1 if limit is None else 2)
+    assert record.get("tolerance_count") == limit
+
     assert main(["verify", str(certificate), "--plan", str(plan), "--alpha", "1/20",
                  "--json", *tolerance]) == 0
     verify_summary = json.loads(capsys.readouterr().out)
     assert verify_summary == {"certificate_valid": True, **audit_summary}
-    assert verify_summary["tolerance_met"] is met
 
 
 def test_audit_bundle_embeds_the_tolerance_in_one_verifiable_record(tmp_path, capsys):
@@ -779,14 +746,18 @@ def test_audit_rejects_mix_of_bundle_and_individual_destinations(tmp_path, capsy
     assert not bundle.exists() and not report.exists()
 
 
-@pytest.mark.parametrize("denominator", [10**20 + 1, 2**1100])
-def test_verify_round_trips_its_printed_exact_risk(tmp_path, capsys, denominator):
+@pytest.mark.parametrize(("denominator", "expected"), [
+    (10**20 + 1, f"1/{10**20 + 1}"),
+    (2**1100, f"0x1/{2**1100:#x}"),
+], ids=["decimal", "hexadecimal"])
+def test_verify_round_trips_its_printed_exact_risk(tmp_path, capsys, denominator, expected):
     certificate = tmp_path / "audit.json"
     result = audit([Stratum("One", 5, 2)], Fraction(1, denominator))
     certificate.write_text(certificate_text(result), encoding="utf-8")
 
     assert main(["verify", str(certificate), "--details"]) == 0
     printed = capsys.readouterr().out.split("(exactly ", 1)[1].split(").", 1)[0]
+    assert printed == expected
     assert main(["verify", str(certificate), "--alpha", printed]) == 0
 
 

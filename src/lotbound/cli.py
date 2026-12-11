@@ -300,11 +300,9 @@ def _assess_file(args: argparse.Namespace) -> None:
 def _plan_sample_file(args: argparse.Namespace) -> None:
     result = plan_sample(read_population_file(args.populations), args.tolerance_count, args.alpha)
     if args.design_out is not None:
-        output = StringIO(newline="")
-        writer = csv.writer(output, lineterminator="\n")
-        writer.writerow(("stratum", "population", "sample"))
-        writer.writerows((s.name, s.population, s.sample) for s in result.strata)
-        _write_outputs([(args.design_out, output.getvalue())], protected=[args.populations])
+        rows = ((s.name, s.population, s.sample) for s in result.strata)
+        design = _workflow_csv(("stratum", "population", "sample"), rows)
+        _write_outputs([(args.design_out, design)], protected=[args.populations])
 
     population = sum(s.population for s in result.strata)
     sample = sum(s.sample for s in result.strata)

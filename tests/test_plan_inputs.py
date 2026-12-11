@@ -3,7 +3,7 @@ import os
 import pytest
 
 from lotbound import Stratum, cli
-from lotbound.exchange import read_certificate, read_design_file, read_plan_file
+from lotbound.exchange import read_certificate
 
 
 DESIGN_HEADER = "stratum,population,sample\n"
@@ -16,22 +16,6 @@ def write_csv(folder, name, header, rows):
     path = folder / name
     path.write_text(header + rows, encoding="utf-8")
     return path
-
-
-@pytest.mark.parametrize("reader", [read_plan_file, read_design_file])
-def test_file_readers_include_the_path_for_invalid_utf8_and_size(tmp_path, reader):
-    path = tmp_path / "invalid-input.csv"
-    path.write_bytes(b"\xff")
-    with pytest.raises(UnicodeDecodeError) as decode_error:
-        reader(path)
-    assert str(path) in str(decode_error.value)
-    assert "invalid start byte" in str(decode_error.value)
-
-    path.write_bytes(b"x" * (128 * 1024 + 1))
-    with pytest.raises(ValueError) as size_error:
-        reader(path)
-    assert str(path) in str(size_error.value)
-    assert "131,072-byte limit" in str(size_error.value)
 
 
 @pytest.mark.parametrize("command", ["compare", "assess"])

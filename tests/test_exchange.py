@@ -13,6 +13,7 @@ from lotbound.exchange import (
     read_observations_file,
     read_plan,
     read_plan_file,
+    read_population_file,
 )
 
 
@@ -68,13 +69,6 @@ def test_earlier_invalid_row_is_reported_before_a_later_syntax_error():
 def test_header_only_plan_requires_a_stratum():
     with pytest.raises(ValueError, match="expected at least one data row"):
         read_rows("\n")
-
-
-def test_reading_file_preserves_csv_normalization(tmp_path):
-    path = tmp_path / "plan.csv"
-    text = HEADER + '" North, loading ",10, 2,0\n\nStaging,25,0,0\n'
-    path.write_bytes(text.replace("\n", "\r\n").encode("utf-8-sig"))
-    assert read_plan_file(path) == (Stratum("North, loading", 10, 2), Stratum("Staging", 25, 0))
 
 
 @pytest.mark.parametrize("count", ["0,200", "0,125", "01,250", "1,25", "12,34,567", "1,2500"])
@@ -136,7 +130,7 @@ def test_design_can_read_a_bom_and_quoted_fields_from_a_text_stream():
     )
 
 
-@pytest.mark.parametrize("reader", [read_design_file, read_plan_file])
+@pytest.mark.parametrize("reader", [read_population_file, read_design_file, read_plan_file])
 def test_spreadsheet_export_keeps_only_the_named_inspection_columns(tmp_path, reader):
     observed = reader is read_plan_file
     header = " Shift , SaMple , Stratum ,POPULATION " + (", Exceptions " if observed else "")
@@ -148,14 +142,15 @@ def test_spreadsheet_export_keeps_only_the_named_inspection_columns(tmp_path, re
         'Day, "1,200",Receiving,"24,000"' + suffix,
         "",
         "   ",
-        'Night,450,"Reserve, bulk","16,000"' + suffix,
+        'Night, 450," Reserve, bulk ","16,000"' + suffix,
     ]
     path = tmp_path / "spreadsheet.csv"
     path.write_bytes(("\r\n".join(records) + "\r\n").encode("utf-8-sig"))
 
+    samples = (0, 0) if reader is read_population_file else (1_200, 450)
     assert reader(path) == (
-        Stratum("Receiving", 24_000, 1_200),
-        Stratum("Reserve, bulk", 16_000, 450),
+        Stratum("Receiving", 24_000, samples[0]),
+        Stratum("Reserve, bulk", 16_000, samples[1]),
     )
 
 
@@ -209,11 +204,8 @@ def test_design_header_errors_name_the_column_to_fix(header, column, detail):
     assert detail in message
 
 
-def test_design_rejects_invalid_utf8_and_repeated_boms(tmp_path):
+def test_design_rejects_repeated_boms(tmp_path):
     path = tmp_path / "design.csv"
-    path.write_bytes((DESIGN_HEADER + "First,5,2\n").encode("utf-8-sig") + b"\xff")
-    with pytest.raises(UnicodeDecodeError):
-        read_design_file(path)
     path.write_bytes(("\ufeff" + DESIGN_HEADER + "First,5,2\n").encode("utf-8-sig"))
     with pytest.raises(ValueError, match="CSV header"):
         read_design_file(path)
@@ -250,15 +242,21 @@ def test_design_and_plan_have_the_same_population_and_stratum_limits(reader, hea
     ("reader", "header", "row"),
     [(read_design_file, DESIGN_HEADER, "East,12,4\n"), (read_plan_file, HEADER, "East,12,4,0\n")],
 )
-def test_design_and_plan_have_the_same_file_byte_limit(tmp_path, reader, header, row):
+def test_design_and_plan_report_utf8_and_byte_limit_errors_with_the_path(tmp_path, reader, header, row):
     path = tmp_path / "input.csv"
     text = (header + row).encode("utf-8-sig")
+    path.write_bytes(text + b"\xff")
+    with pytest.raises(UnicodeDecodeError, match="invalid start byte") as decode_error:
+        reader(path)
+    assert str(path) in str(decode_error.value)
+
     data = text + b"\n" * (128 * 1024 - len(text))
     path.write_bytes(data)
     assert reader(path) == (Stratum("East", 12, 4),)
     path.write_bytes(data + b"\n")
-    with pytest.raises(ValueError, match="131,072-byte limit"):
+    with pytest.raises(ValueError, match="131,072-byte limit") as size_error:
         reader(path)
+    assert str(path) in str(size_error.value)
 
 
 def test_design_and_observed_plan_formats_are_not_interchangeable():
@@ -266,8 +264,34 @@ def test_design_and_observed_plan_formats_are_not_interchangeable():
         read_design(StringIO(HEADER + "First,5,2,0\n", newline=""))
     with pytest.raises(ValueError, match="column 'exceptions': missing required header"):
         read_plan(StringIO(DESIGN_HEADER + "First,5,2\n", newline=""))
-    with pytest.raises(ValueError, match="CSV line 2, column 4.*zero exceptions"):
-        read_rows("First,5,2,1\n")
+
+
+@pytest.mark.parametrize(
+    "content, location, detail",
+    [
+        ("\nstratum,warehouse\nA,East\n", "line 2, column 'population'", "missing"),
+        ("stratum,population\nA,\n", "line 2, column 2 ('population')", "missing field"),
+        ("stratum,population\n\nA\n", "line 3, column 2 ('population')", "missing"),
+        ("stratum,population\nA,1,250\n", "line 2, column 3", "quote"),
+        ('population,stratum\n"12,50",A\n', "line 2, column 1 ('population')", "positive integer"),
+        ("population,stratum\n0,A\n", "line 2, column 1 ('population')", "positive integer"),
+        ("stratum,population, Population \n", "line 1, column 3", "duplicate"),
+        ("stratum,population\n", "line 2, column 'stratum'", "at least one"),
+        ("stratum,population\nA,500\nA,500\n", "line 3", "first appeared on line 2"),
+        ("population,stratum\n500,\n", "line 2, column 2 ('stratum')", "missing field"),
+        ('stratum,population\nA,"1,000,001"\n', "line 2", "total population"),
+    ],
+)
+def test_population_errors_identify_the_input_location(tmp_path, content, location, detail):
+    path = tmp_path / "inventory.csv"
+    path.write_text(content, encoding="utf-8")
+
+    with pytest.raises(ValueError) as error:
+        read_population_file(path)
+
+    assert str(path) in str(error.value)
+    assert location in str(error.value)
+    assert detail in str(error.value)
 
 
 @pytest.mark.parametrize("offset", [-1, 0, 1])

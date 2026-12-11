@@ -84,12 +84,6 @@ Population: 10,000 | Planned sample: 200 | Tolerance: 200
 Review the planned sample counts in examples/warehouse-balanced.csv.
 ```
 
-Pass the risk threshold explicitly to get the same output.
-
-```sh
-lotbound assess examples/warehouse-balanced.csv --alpha 0.05 --tolerance-count 200
-```
-
 ### Publish a warehouse audit
 
 Choose an unused output directory on a filesystem with [native no-replace rename support](certificate.md#publish-audit-files). Try the small example with a limit of four exceptions and the default 5% risk threshold.
@@ -315,22 +309,7 @@ Review the inspection counts in build/observations.csv.
 
 ## Archive a receiving inspection
 
-Create the design, checklist, and results using the [receiving case setup](case-receiving.md#build-the-sample-and-results). Use the recorded seed and preset risk and limit. Choose an unused directory on a filesystem with [native no-replace rename support](certificate.md#publish-audit-files).
-
-```sh
-lotbound archive build/receiving/checklist.csv build/receiving/results.csv \
-  --design build/receiving/design.csv --inspection-record examples/receiving-inspection.csv \
-  --seed 20261210 --alpha 0.05 --tolerance-count 3 --output-dir build/receiving/archive
-```
-
-```text
-Zero findings support the exception limit.
-Archive written to build/receiving/archive (summary.csv, report.html, certificate.json).
-Upper bound: 3 (25%) at 95% nominal confidence | Limit: 3
-Inspected: 6 of 12 units
-```
-
-The receiving case describes the archive files and how to verify the certificate. [Receiving inspection archive](case-receiving.md#archive-a-receiving-inspection).
+Follow the [receiving case](case-receiving.md) to prepare the checklist, [archive the inspection](case-receiving.md#archive-a-receiving-inspection), and verify its certificate.
 
 ## Hand off a week of receipts
 
@@ -467,6 +446,4 @@ LotBound trims leading and trailing whitespace from stratum names before checkin
 
 ## Method and validation
 
-The no-finding probability in a stratum is hypergeometric. Adding another exception multiplies this probability by a nonincreasing factor. Selecting the largest factors across strata gives the exact maximum, and a binary search finds its crossing of the risk threshold. LotBound ranks the factors with integers and compares probabilities as exact fractions. [Derivation, complexity, and sources](method.md).
-
-The tests enumerate small populations and samples to check exact maximum probabilities and coverage. They also compare 33 probabilities against a checked-in fixture generated with base R, including two published stratified designs. A separate CI job regenerates that fixture with R 4.5.2 and compares the values within tolerance. One printed endpoint differs from the exact first-excluded count under the paper's convention. The method notes give both exact boundaries. [Reference examples and reproduction](method.md#reference-checks).
+The method notes describe the exact [bound calculation](method.md) and how to reproduce the [independent R checks](method.md#reference-checks).

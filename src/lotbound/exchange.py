@@ -228,8 +228,8 @@ def _read_bytes(path: Path, limit: int) -> bytes:
     return content
 
 
-def _read_text(path: Path, limit: int, *, encoding: str = "utf-8-sig") -> str:
-    return _read_bytes(path, limit).decode(encoding)
+def _read_text(path: Path, limit: int) -> str:
+    return _read_bytes(path, limit).decode("utf-8-sig")
 
 
 def _read_strata_csv(
