@@ -19,6 +19,12 @@ git clone https://github.com/ByronLi0207/lotbound.git
 cd lotbound
 ```
 
+If you have [uv](https://docs.astral.sh/uv/), you can run the command without a separate install. uv picks a suitable Python.
+
+```sh
+uvx --from git+https://github.com/ByronLi0207/lotbound lotbound --help
+```
+
 ## Check a lot after zero findings
 
 An inspection of 200 out of 10,000 warehouse units finds no exceptions. The preset limit is 200 exceptions (2%) at 5% risk.
