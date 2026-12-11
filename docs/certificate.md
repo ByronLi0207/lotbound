@@ -1,13 +1,13 @@
 # LotBound certificates
 
-A certificate is a UTF-8 JSON file up to 2 MiB. It carries the ordered strata, exact risk threshold, and placements needed to check the bound. When the audit has a preset tolerance, the same file carries that value.
+A certificate is a UTF-8 JSON file up to 2 MiB. It lists the sampling groups, called strata, in order and records the exact risk threshold. It includes witnesses for checking the bound. Each witness gives one worst-case placement of exceptions and the chance that the sample misses them all. If you set an exception limit, the certificate records it.
 
 | Field | Meaning |
 | --- | --- |
 | `schema_version` | Integer `3` for an inspection archive, `2` with a preset tolerance, or `1` without one. |
 | `alpha` | Exact decision threshold as a fraction record. |
 | `strata` | Ordered array of objects with `name`, `population`, and `sample`. All reported exception counts are zero by definition. |
-| `upper` | Witness for the largest retained total. |
+| `upper` | Witness for the count at the upper bound. |
 | `first_excluded` | Witness for the next total, or JSON `null` when the upper bound equals the entire population. |
 | `tolerance_count` | Preset integer tolerance from zero through the lot size. Present in versions 2 and 3. |
 | `inspection` | Receiving inspection details. Present in version 3. |
@@ -44,25 +44,31 @@ Pass `verify --tolerance-count T` to check that the recorded tolerance matches t
 
 ## Publish audit files
 
-`audit --output-dir PATH` writes `certificate.json` and `report.html` together in a new directory. Once all files are written, a single no-replace rename publishes the directory. A destination created before that rename, including an empty directory created during staging, is preserved.
+`audit --output-dir PATH` saves `certificate.json` and `report.html` together in a new folder. LotBound leaves any existing file or folder at that path intact. If the system or drive does not support saving the files together this way, the command exits with status 2.
 
-The bundle uses `renameat2` with `RENAME_NOREPLACE` on Linux, `renamex_np` with `RENAME_EXCL` on macOS, and the native no-replace behavior of `os.rename` on Windows. If the platform, kernel, or destination filesystem lacks support for the required operation, bundle publication fails with status 2. Individual file outputs remain available.
+Use `--certificate` and `--report` to pick filenames and save the files separately. If a file fails to save, LotBound reports which files it already saved.
 
-To choose individual filenames, use `--certificate` and `--report`. LotBound stages all the requested files before replacing the destinations individually. If a replacement fails, the CLI reports which outputs already succeeded.
-
-Supply the preset design with `audit --design design.csv` to check the names, populations, and fixed sample sizes against the recorded observations before calculating the bound or writing files. The design rows may be reordered. The certificate stores the observation CSV's row order for its own placement arrays. Input plans, input designs, and output destinations must refer to distinct files when writing outputs. LotBound checks existing file identities, including hard links and filesystem-equivalent names. The staging step also checks for collisions between new output names.
+Supply the preset design with `audit --design design.csv`. LotBound checks that group names, group sizes, and planned sample sizes match the inspection counts before it calculates the bound or saves results. The design rows can be in a different order. The certificate lists exception counts in the same order as the inspection CSV. Use distinct files for the plan, design, and outputs.
 
 ## CLI JSON summaries
 
-`lotbound audit --json` prints a JSON summary to stdout. `lotbound verify --json` prints the same fields plus `"certificate_valid": true` on success. Failed verification produces no JSON summary. `lotbound compare --json` prints an object with `primary` and `comparison` keys, each containing the same fields as the audit summary plus its `plan_id` (`"A"` or `"B"`) and display `label`. Requested files use their regular formats. With valid positive findings, `audit --json` exits 1, prints the recorded count and null bounds, and writes no result files.
+`lotbound audit --json` prints a JSON summary to stdout. `lotbound verify --json` prints the same fields plus `"certificate_valid": true` on success. Failed verification produces no JSON summary. `lotbound compare --json` prints an object with `primary` and `comparison` keys, each containing the same fields as the audit summary plus its `plan_id` (`"A"` or `"B"`) and display `label`. Requested files use their regular formats.
+
+If the sample has any recorded exceptions, `audit --json` exits with status 1. It prints the exception count and `null` for the bounds and writes no result files.
 
 | Fields | Meaning |
 | --- | --- |
 | `population`, `sample`, `observed_exceptions` | Lot size, total fixed sample size, and the recorded number of exceptions. |
 | `alpha`, `upper_miss_probability`, `first_excluded_miss_probability` | Exact fraction strings, or `null` for the miss probability of an absent first excluded count. Very large fractions use hexadecimal integer components. |
 | `upper_bound`, `first_excluded` | Inclusive upper count and the first excluded count. The excluded count is `null` when the upper bound equals the lot size. |
-| `tolerance_count`, `tolerance_met` | The preset integer tolerance and a Boolean indicating whether `upper_bound <= tolerance_count`. Both are `null` when the tolerance is absent. With positive findings, `tolerance_met` is `null`. |
+| `tolerance_count`, `tolerance_met` | The preset integer tolerance and a Boolean indicating whether `upper_bound <= tolerance_count`. Both are `null` when the tolerance is absent. If the sample has any recorded exceptions, `tolerance_met` is `null`. |
 
 `lotbound assess --json` prints one design summary or, for two designs, an object with `primary` and `comparison` summaries and their `plan_id` fields. Each summary includes `population`, `sample`, the exact fraction string `alpha`, the integer `tolerance_count`, and the first unacceptable count `first_unacceptable` with its exact fraction string `maximum_miss_probability`. The Boolean `zero_findings_support_tolerance` indicates whether the risk is at or below alpha.
 
 `worst_case_allocation` is an array in CSV row order with `stratum` and integer `exceptions` fields. It gives one hypothetical placement that attains the maximum miss probability, including zero allocations. Ties can change the displayed placement when rows are reordered. When the tolerance equals the lot size, the first unacceptable count, probability, and allocation are all `null`, and the decision is `true`.
+
+## For maintainers
+
+LotBound stages all bundle files before publishing the folder with one no-replace rename. That rename preserves any destination created during staging, including an empty directory. It uses `renameat2` with `RENAME_NOREPLACE` on Linux, `renamex_np` with `RENAME_EXCL` on macOS, and the native no-replace behavior of `os.rename` on Windows.
+
+For individual files, LotBound stages all the requested files before replacing their destinations one at a time. It checks for existing files with the same identity, including hard links and filesystem-equivalent names. Staging also checks for collisions between new output names.

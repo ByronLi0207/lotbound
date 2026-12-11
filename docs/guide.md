@@ -1,12 +1,10 @@
 # LotBound guide
 
-See how to plan a sample, check the design, draw a checklist, and review the results.
-
 ## Quickstart
 
-Follow the [installation instructions](../README.md#install) and run the commands from the repository root. The example sets a tolerance of four exceptions and a risk threshold of 5% before inspection, then uses the supplied zero-finding observations. [Example inspection record](../examples/inspection-record.md), [design CSV](../examples/design.csv), [zero-finding CSV](../examples/plan.csv).
+Follow the [installation instructions](../README.md#install) and run the commands from the repository root. The example sets a limit of four exceptions and a risk threshold (`alpha`) of 5% before inspection, then uses the supplied counts from an inspection that found none. [Example inspection record](../examples/inspection-record.md), [design CSV](../examples/design.csv), [inspection CSV](../examples/plan.csv).
 
-Give LotBound a fresh path where it can create the output directory. Use that path in the verification command. If LotBound cannot save the report and certificate together at that location, use the [individual-file commands](#export-individual-files).
+Choose a folder that does not exist yet. LotBound creates it and saves both files there. Use the certificate in that folder when you verify. If your system or drive cannot save the files together, [save them separately](#export-individual-files).
 
 ```sh
 lotbound assess examples/design.csv --alpha 0.05 --tolerance-count 4
@@ -16,7 +14,7 @@ lotbound verify build/inspection/certificate.json \
   --plan examples/plan.csv --alpha 0.05 --tolerance-count 4 --json
 ```
 
-The design's maximum chance of missing all 5 exceptions is 4% (1/25). After zero findings, the audit reports an upper bound of 4 exceptions and saves `certificate.json` and `report.html` together. The certificate includes the preset tolerance. Verify against the plan, alpha, and tolerance from the original inspection record, which establishes when the tolerance was set. This verification returns `"certificate_valid": true` and `"tolerance_met": true`. Verification exits 2 if the supplied tolerance conflicts with the stored value. [Certificate format](certificate.md).
+The design's maximum chance of missing all 5 exceptions is 4% (1/25). After zero findings, the audit reports an upper bound of 4 exceptions and saves `certificate.json` and `report.html` together. The certificate includes the preset limit. When you verify, use the recorded inspection counts and the risk threshold and exception limit set before sampling. The original inspection record shows when you set the limit. This verification returns `"certificate_valid": true` and `"tolerance_met": true`. Verification exits 2 if the supplied limit differs from the saved one. [Certificate format](certificate.md).
 
 ### Export individual files
 
@@ -59,6 +57,8 @@ One worst-case placement puts 59 exceptions in Receiving, where 80 of 4,000 unit
 Open build/warehouse-demo/report.html.
 ```
 
+Nominal confidence is 100% minus the risk threshold. Here, a 5% risk threshold gives 95% nominal confidence. A worst-case placement shows how the exceptions at the upper bound could be spread across the lot to give the sample the highest chance of missing them all.
+
 Verify both certificates against the bundled inspection counts.
 
 ```sh
@@ -86,7 +86,7 @@ Review the planned sample counts in examples/warehouse-balanced.csv.
 
 ### Publish a warehouse audit
 
-Give LotBound a fresh path for the output directory. If LotBound cannot save the report and certificate together at that location, [export them individually](#export-individual-files). This example uses a limit of four exceptions and the default 5% risk threshold.
+Use the [quickstart output instructions](#quickstart). This example uses a limit of four exceptions and the default 5% risk threshold.
 
 ```sh
 lotbound audit examples/plan.csv --tolerance-count 4 --output-dir build/audit
@@ -141,9 +141,9 @@ lotbound assess examples/warehouse-uneven.csv \
   examples/warehouse-balanced.csv --alpha 0.05 --tolerance-count 200 --details
 ```
 
-The maximum chance of missing all 201 exceptions is about 63.82% for the uneven design and 1.65% for the proportional design. The design files must describe the same named strata and populations. Their sample counts and row order can differ. Detailed text and JSON include a hypothetical placement of exceptions that attains the maximum miss probability. Add `--exact-risk` for full fractions in text output or `--json` for machine-readable exact results. If `T` equals the lot size, there is no unacceptable total to assess.
+The maximum chance of missing all 201 exceptions is about 63.82% for the uneven design and 1.65% for the proportional design. The design files must describe the same groups, called strata, with matching names and population sizes. Their sample counts and row order can differ. Detailed text and JSON show a hypothetical spread of exceptions that the sample would be most likely to miss. Add `--exact-risk` for full fractions in text output or `--json` for machine-readable exact results. If the exception limit equals the lot size, every possible count is within the limit.
 
-When a design passes the risk check, its maximum miss chance at `T + 1` bounds the probability of a supporting decision for every unacceptable lot. The chance of zero findings at an acceptable total depends on the actual placement of exceptions. [Decision rule and example](method.md#assess-a-preset-tolerance), [runnable Python comparison](python-api.md#assess-a-plan-before-inspection).
+The reported maximum is the highest chance of finding no exceptions in any lot over the limit. A design passes if that chance is at or below the risk threshold. For a lot within the limit, the chance of finding none depends on where the exceptions are. [Decision rule and example](method.md#assess-a-preset-tolerance), [runnable Python comparison](python-api.md#assess-a-plan-before-inspection).
 
 ### Check an unsampled stratum
 
@@ -337,12 +337,12 @@ DEMO-RCV-101,DEMO-CON-01,Connector pin height,Supports the exception limit,6,0,3
 Use a fresh `.html` output path for a report with the source file names, inspection dates, and nominal confidence. In Excel, import numeric-only IDs as Text to keep leading zeros.
 
 - **Records** use `GRN` (or `Receipt No`), `SKU` (or `Part No`), `Inspection Item`, `Inspection Date`, `Measurement Unit`, and the preset `Exception Limit (ea)` (or `Exception Limit (units)`).
-- **Counts** use `GRN` (or `Receipt No` or `lot_id`), `LPN` (or `Pallet ID` or `stratum`), `population`, `sample`, and `exceptions`. Tag each receipt's reconciled `tally` rows with its original receipt ID and append them to this file. Include every pallet, even when its sample count is zero.
+- **Counts** use `GRN` (or `Receipt No` or `lot_id`), `LPN` (or `Pallet ID` or `stratum`), `population`, `sample`, and `exceptions`. Copy the rows from each receipt's `tally` output into this file. Fill in the original receipt ID on each row. Include every pallet, even if you sampled no units from it.
 - Header case and extra spaces are ignored. Use dates as `YYYY-MM-DD`, `YYYY/MM/DD`, or month-first `M/D/YYYY`. Use whole counts, such as `1250` or quoted `"1,250.00"`.
 
-Use the same preset `--alpha` for all receipts. The command checks the counts and assumes the inspections were reconciled against their fixed designs. It lists exceptions first, followed by insufficient evidence and inspections with no units checked. The `Upper Bound (ea)` column is always present. Its cells are blank for positive findings and pending inspections. A written handoff exits 0 with or without findings.
+Use the same preset `--alpha` for all receipts. The command checks the counts and assumes the inspections were reconciled against their fixed designs. It lists exceptions first, followed by insufficient evidence and inspections with no units checked. The basic handoff always includes `Upper Bound (ea)`. It leaves the cell blank for inspections with exceptions or inspections still pending. A written handoff exits 0 with or without findings.
 
-Add `--receiving-details` to include `Lot Size (ea)` and the `Inspection Date` from each record when you use these older pallet counts. Reports with these details omit the upper bound column if none of the inspections has a bound.
+Use `--receiving-details` to show the lot size and inspection date on each row. With these details on, `weekly` leaves out `Upper Bound (ea)` if none of the inspections has a bound.
 
 ## Reconcile weekly receiving exports
 
@@ -405,12 +405,12 @@ uv run --locked pytest -q
 
 LotBound and its synthetic demo have no runtime dependencies and run offline. See the [installation instructions](../README.md#install) and the [CI script](../scripts/ci.sh).
 
-Record the source commit as well as the package version when you hand off results. The `v0.3.0` tag predates `plan`, `draw`, and `tally`.
+When you hand off results, record the commit ID and the package version. The same version can appear in different commits.
 
 ## Use your own inspection
 
 1. Before inspecting, set the maximum acceptable exception count `T` and the risk threshold `alpha`.
-2. Use a complete sampling frame in which every unit in the lot belongs to exactly one stratum. Include unsampled strata. Establish uniform random selection without replacement independently within each stratum and verify that inspection classifies each sampled unit correctly. The CSV records stratum names and counts, so the sampling and classification checks occur separately.
+2. List every unit in the lot and put it in exactly one group. Include groups you do not sample. Sample each group independently. At each pick, give every remaining unit in that group the same chance and select each unit at most once. Check that the inspection marks each sampled unit correctly. `audit` checks the counts. You check the draw and the inspection.
 3. After zero findings, pass the preset `--design` CSV, `--alpha`, and `--tolerance-count` to `audit`. The named strata, populations, and sample sizes must agree with the design. Row order may differ. If the inputs disagree, reconcile the records first. A sampling deviation requires evaluating what was actually done before applying the preset decision rule. If `upper <= T`, the result supports the tolerance at the stated nominal confidence level under that design. If `upper > T`, the zero findings are insufficient to establish the tolerance.
 
 The quickstart supports a limit of four exceptions at 5% risk, with an upper bound of four. With a preset risk threshold of 1%, the same observations give an upper bound of five and insufficient evidence for the limit.
@@ -423,7 +423,7 @@ lotbound audit examples/plan.csv --design examples/design.csv --alpha 0.01 --tol
 
 ### Compare two plans
 
-Pass two zero-finding CSVs with the same stratum names and population sizes. Sample sizes and row order can differ. The command prints each sample budget and its bound at a shared risk threshold, conditional on the zero-finding outcome under each plan. Add `--report` for a side-by-side report. `--primary-label` and `--comparison-label` accept shareable labels of up to 64 printable characters and display them alongside Plan A and Plan B identifiers.
+Pass two zero-finding CSVs with the same stratum names and population sizes. Sample sizes and row order can differ. For each plan, the command prints the sample size and the upper bound you would get if the sample found no exceptions. Both plans use the same risk threshold. Add `--report` for a side-by-side report. `--primary-label` and `--comparison-label` accept shareable labels of up to 64 printable characters and display them alongside Plan A and Plan B identifiers.
 
 ```sh
 lotbound compare src/lotbound/data/warehouse-uneven.csv \
@@ -484,11 +484,11 @@ LotBound trims leading and trailing whitespace from stratum names before checkin
 - Set `--tolerance-count` and `--alpha` before inspection. The default alpha is 0.05.
 - Sample randomly without replacement within each stratum and independently across strata. Classify each sampled unit correctly.
 - Include 1 to 128 strata and up to 1,000,000 units. Include unsampled strata with `sample` set to zero.
-- A completed zero-finding audit exits 0 even if the evidence is insufficient. An audit or archive with valid positive findings exits 1 without writing result files. Follow your inspection procedure. Invalid input exits 2.
-- The result is a one-sided frequentist confidence bound for the total number of exceptional units across the strata. The upper endpoint is inclusive. A total is excluded when its maximum miss probability is at most `alpha`. Across repeated samples under the design, the procedure covers the true count at least `1 - alpha` of the time when any finding yields the full-lot bound.
+- A completed zero-finding audit exits 0 even if the evidence is insufficient. If the sample finds any exceptions, `audit` and `archive` exit with status 1 and write no result files. Follow your inspection procedure. Invalid input exits 2.
+- The upper bound includes the count shown. At 95% nominal confidence, any higher count would lead to a finding in at least 95% of repeated samples under the plan. LotBound gives an upper bound only when the sample finds no exceptions.
 - Sequential stopping, unequal selection probabilities within a stratum, measurement error, and weighted severities require different methods.
 - Use unique, printable stratum names of up to 64 characters. For `--alpha`, use a decimal with up to 12 places, such as `0.05` for 5%. For verification, you can also use a fraction such as `1/20`. [Verify with a threshold file](certificate.md#verify-with-a-threshold-file).
-- The report gives a hypothetical allocation that attains the maximum miss probability. With tied optimal placements, the CSV row order can change the placement shown while the bound and maximum miss probability stay the same. Nominal confidence is exact for CLI decimal thresholds. Miss probabilities are rounded for display, and endpoint labels show their exact relation to alpha. The certificate contains the exact fractions.
+- If several worst-case placements tie, the CSV row order can change which one the report shows. The bound and miss probability stay the same. LotBound rounds miss probabilities for display and shows whether the exact values are above, below, or equal to the risk threshold. The certificate keeps the exact fractions.
 
 ## Method and validation
 

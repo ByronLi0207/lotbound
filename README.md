@@ -42,7 +42,8 @@ One worst-case placement puts 59 exceptions in Receiving, where 80 of 4,000 unit
 Review the inspection counts in src/lotbound/data/warehouse-balanced.csv.
 ```
 
-The worst-case placement is hypothetical.
+Nominal confidence is 100% minus the risk threshold. Here, 5% risk gives 95% nominal confidence.
+A worst-case placement shows how the exceptions at the upper bound could be spread across the lot to give the sample the highest chance of missing them all. The output shows one area from that placement.
 
 ## More commands
 
