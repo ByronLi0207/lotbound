@@ -342,6 +342,58 @@ Use a fresh `.html` output path for a report with the source file names, inspect
 
 Use the same preset `--alpha` for all receipts. The command checks the counts and assumes the inspections were reconciled against their fixed designs. It lists exceptions first, followed by insufficient evidence and inspections with no units checked. The `Upper Bound (ea)` column is always present. Its cells are blank for positive findings and pending inspections. A written handoff exits 0 with or without findings.
 
+Add `--receiving-details` to include `Lot Size (ea)` and the `Inspection Date` from each record when you use these older pallet counts. Reports with these details omit the upper bound column if none of the inspections has a bound.
+
+## Reconcile weekly receiving exports
+
+Save three local CSVs for the same reporting period. The [WMS export](../examples/receiving-export-wms.csv), [station export](../examples/receiving-export-station.csv), [preset plan](../examples/receiving-export-plan.csv), and [inspection records](../examples/receiving-export-records.csv) below are synthetic.
+
+| File | Columns to keep |
+| --- | --- |
+| WMS | `GRN`, `LPN`, `SKU`, `Qty (ea)`, and `Supplier Lot` if available. Use one quantity row per pallet. |
+| Station | `GRN`, `LPN`, `Serial Number`, and `Result`. Use one row per inspected serial with `PASS` or `FAIL`. You can also keep `Inspection Date` and the original measurements. |
+| Preset plan | `GRN`, `LPN`, and `sample`. Include a row for every pallet, including pallets with a planned sample of zero. Add `population` if the plan records it. |
+
+Match all three by the original `GRN` and `LPN` when each receipt has one inspection. For multiple order lines or inspection items, include `Order Line` and `Inspection Item` in the station, preset plan, and inspection records. Include `Order Line` in WMS. If WMS has no inspection item, its pallet quantities apply to each item on that order line. Include `Inspection Item` in WMS to link each quantity to a specific item. The handoff preserves receipt, order line, part, and inspection item.
+
+Header case and extra spaces are ignored. Save the files as UTF-8. Counts are whole units, such as `1250` or quoted `"1,250"`. Use a point for decimals. Dates can be `YYYY-MM-DD`, `YYYY/MM/DD`, or month-first `M/D/YYYY`. In Excel, import numeric IDs as Text to preserve leading zeros.
+
+```sh
+lotbound reconcile examples/receiving-export-wms.csv examples/receiving-export-station.csv \
+  examples/receiving-export-plan.csv --output build/receiving-export-counts.csv
+lotbound weekly examples/receiving-export-records.csv build/receiving-export-counts.csv \
+  --alpha 0.05 --output build/receiving-export-week.csv
+```
+
+```text
+0 of 7 pallet rows need reconciliation. 1 pending.
+Reconciliation written to build/receiving-export-counts.csv.
+3 of 4 inspections need follow-up.
+Weekly handoff written to build/receiving-export-week.csv.
+```
+
+The first lines in the counts file show a pending pallet and a matched pallet with a failure.
+
+```csv
+GRN,LPN,SKU,Order Line,Inspection Item,Supplier Lot,Lot Size (ea),Planned Sample (ea),Inspected (ea),Exceptions (ea),Reconciliation
+00047108,000705,DEMO-CON-C,010,Pin height at front,DEMO-LOT-D,1250,12,0,0,Pending
+00047107,000701,DEMO-CON-A,010,Pin height at front,DEMO-LOT-A,6,3,3,1,Matched
+```
+
+Reconciliation counts the station's recorded results and compares them with the preset sample on each pallet. It lists unmatched or conflicting rows first and gives a source location and a fix. Correct the source exports and rerun with a fresh output path until every row is matched or pending. If there are no results for an entire inspection with a positive preset sample, the affected pallets are marked `Pending`. A partially inspected group needs reconciliation when a pallet's count differs from its plan.
+
+`weekly` sums the pallet quantities for each inspection and takes the inspection date from its record. It carries supplier lot IDs forward when available. The handoff shows six of twelve units inspected for the front pins and two of twelve for the rear pins on the same order line.
+
+```csv
+Receipt No,Order Line,Part No,Inspection Item,Supplier Lot,Inspection Date,Decision,Inspected (ea),Lot Size (ea),Exceptions (ea),Exception Limit (ea),Upper Bound (ea)
+00047107,010,DEMO-CON-A,Pin height at front,DEMO-LOT-A; DEMO-LOT-B,2026-12-08,Follow inspection procedure,6,12,2,3,
+00047107,010,DEMO-CON-A,Pin height at rear,DEMO-LOT-A; DEMO-LOT-B,2026-12-08,Insufficient evidence for the exception limit,2,12,0,3,9
+```
+
+Keep the station export and preset plan with the handoff. Use [the tally step](#tally-the-checklist-results) to match inspected serials to a saved draw.
+
+Choose `.csv` for Excel or to pass counts to `weekly`. For a report with file names, units, and version above the table, choose `.html` as the output path. The weekly report also shows the shared nominal confidence above the table.
+
 ## Installation and tests
 
 From a Git checkout, install the locked development dependencies and run the tests.

@@ -1,0 +1,5 @@
+GRN,SKU,Inspection Item,Inspection Date,Measurement Unit,Exception Limit (ea),Order Line
+00047107,DEMO-CON-A,Pin height at front,12/8/2026,mm,3,010
+00047107,DEMO-CON-A,Pin height at rear,2026-12-08,mm,3,010
+00047107,DEMO-CON-B,Pin height at front,2026/12/09,mm,3,020
+00047108,DEMO-CON-C,Pin height at front,2026-12-11,mm,19,010

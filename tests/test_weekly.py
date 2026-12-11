@@ -20,11 +20,11 @@ HEADER = [
 ]
 
 
-def read_handoff(path):
+def read_handoff(path, columns=HEADER):
     raw = path.read_bytes()
     assert raw.startswith(b"\xef\xbb\xbf")
     header, *rows = csv.reader(io.StringIO(raw.decode("utf-8-sig"), newline=""))
-    assert header == HEADER
+    assert header == columns
     return rows
 
 
@@ -153,3 +153,124 @@ def test_weekly_keeps_existing_output(tmp_path, capsys):
     assert exc.value.code == 2
     assert "Choose a new --output path" in capsys.readouterr().err
     assert output.read_text(encoding="utf-8") == "Keep this\n"
+
+
+DETAIL_HEADER = [
+    "Receipt No", "Part No", "Inspection Item", "Inspection Date", "Decision",
+    "Inspected (ea)", "Lot Size (ea)", "Exceptions (ea)", "Exception Limit (ea)", "Upper Bound (ea)",
+]
+ORDER_RECORDS = RECORDS.replace("GRN,", "GRN,Order Line,")
+ORDER_COUNTS = COUNTS.replace("LPN,", "LPN,Order Line,Inspection Item,")
+RECONCILED = "GRN,LPN,SKU,Supplier Lot,Lot Size (ea),Planned Sample (ea),Inspected (ea),Exceptions (ea),Reconciliation\n"
+
+
+def test_weekly_receiving_details_add_date_and_full_lot_size(tmp_path):
+    args, output = make_inputs(
+        tmp_path, RECORDS + "0007,00482,Pin height,2026/12/10,mm,4\n",
+        COUNTS + "0007,A,8,3,0\n0007,B,2,2,0\n",
+    )
+    assert main([*args, "--receiving-details"]) == 0
+    # Size is 8 + 2 and coverage is 3 + 2. The fully checked pallet
+    # has no remaining exceptions. For the other pallet, the chance
+    # of missing 4 is 4/56 > 5%; the chance of missing 5 is 1/56 < 5%.
+    assert read_handoff(output, DETAIL_HEADER) == [
+        ["0007", "00482", "Pin height", "2026-12-10", "Supports the exception limit", "5", "10", "0", "4", "4"],
+    ]
+
+
+def test_weekly_joins_order_line_and_inspection_item_without_changing_ids(tmp_path, capsys):
+    args, output = make_inputs(
+        tmp_path,
+        ORDER_RECORDS + "0007,001,00482,Pin height,2026/12/10,mm,0\n"
+        "0007,002,00483,Pin height,12/09/2026,mm,1\n"
+        "0007,001,00482,Pin width,12/08/2026,mm,0\n",
+        ORDER_COUNTS + "0007,0012,001,Pin width,4,0,0\n"
+        "0007,0012,002,Pin height,8,3,1\n0007,0012,001,Pin height,5,5,0\n",
+    )
+    assert main(args) == 0
+    assert capsys.readouterr().out.splitlines()[0] == "2 of 3 inspections need follow-up."
+    assert read_handoff(output, ["Receipt No", "Order Line", *DETAIL_HEADER[1:]]) == [
+        ["0007", "002", "00483", "Pin height", "2026-12-09", "Follow inspection procedure", "3", "8", "1", "1", ""],
+        ["0007", "001", "00482", "Pin width", "2026-12-08", "Inspection pending", "0", "4", "0", "0", ""],
+        ["0007", "001", "00482", "Pin height", "2026-12-10", "Supports the exception limit", "5", "5", "0", "0", "0"],
+    ]
+
+
+def test_weekly_carries_supplier_lot_and_omits_all_empty_columns(tmp_path):
+    args, output = make_inputs(
+        tmp_path, RECORDS + "0007,00482,Pin height,12/10/2026,mm,1\n",
+        RECONCILED + "0007,A,00482,DEMO-LOT-B,5,2,2,1,Matched\n"
+        "0007,B,00482,DEMO-LOT-A,8,2,2,0,Matched\n"
+        "0007,C,00482,DEMO-LOT-A,2,0,0,0,Matched\n",
+    )
+    assert main(args) == 0
+    assert read_handoff(output, [*DETAIL_HEADER[:3], "Supplier Lot", *DETAIL_HEADER[3:-1]]) == [
+        ["0007", "00482", "Pin height", "DEMO-LOT-B; DEMO-LOT-A", "2026-12-10",
+         "Follow inspection procedure", "4", "15", "1", "1"],
+    ]
+
+
+def test_weekly_enriched_html_has_source_metadata_and_an_escaped_supplier_lot(tmp_path):
+    args, output = make_inputs(
+        tmp_path, RECORDS + "0007,00482,Pin height,12/10/2026,mm,1\n",
+        RECONCILED + "0007,A,00482,DEMO-LOT<&>,5,2,0,0,Pending\n",
+        suffix=".html",
+    )
+    assert main([*args, "--alpha", "0.10"]) == 0
+    report = output.read_text(encoding="utf-8")
+    assert "90%" in report and "Nominal confidence" in report
+    assert "records.csv" in report and "counts.csv" in report
+    assert "Lot Size (ea)" in report and "Inspection Date" in report
+    assert "DEMO-LOT&lt;&amp;&gt;" in report and "Inspection pending" in report
+    assert "Upper Bound (ea)" not in report
+
+
+@pytest.mark.parametrize(("counts", "column", "fix"), [
+    (COUNTS, 1, "Add an Order Line column"),
+    (ORDER_COUNTS.replace("Inspection Item,", ""), 3, "Add an Inspection Item column"),
+    (ORDER_COUNTS + "0007,A,,Pin height,4,0,0\n", 3, "Enter a value"),
+    (ORDER_COUNTS + "0007,A,002,Pin height,4,0,0\n", 1, "order line '002', inspection item 'Pin height'"),
+])
+def test_weekly_rejects_incomplete_or_unmatched_composite_counts(tmp_path, capsys, counts, column, fix):
+    args, output = make_inputs(
+        tmp_path, ORDER_RECORDS + "0007,001,00482,Pin height,12/10/2026,mm,1\n", counts,
+    )
+    with pytest.raises(SystemExit) as exc:
+        main(args)
+    assert exc.value.code == 2
+    line = 1 if counts.count("\n") == 1 else 2
+    error = capsys.readouterr().err
+    assert f"counts.csv: CSV line {line}, column {column} " in error
+    assert fix in error
+    assert not output.exists()
+
+
+def test_weekly_rejects_duplicate_composite_record(tmp_path, capsys):
+    row = "0007,001,00482,Pin height,12/10/2026,mm,1\n"
+    args, output = make_inputs(tmp_path, ORDER_RECORDS + row + row, ORDER_COUNTS)
+    with pytest.raises(SystemExit) as exc:
+        main(args)
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert "records.csv: CSV line 3, column 1 " in error
+    assert "Duplicate receipt '0007', order line '001', inspection item 'Pin height'" in error
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(("row", "column", "fix"), [
+    ("0007,A,00482,DEMO-LOT-A,5,2,1,0,Compared with wrong pallet\n", 9, "Correct the source exports"),
+    ("0007,A,00483,DEMO-LOT-A,5,2,2,0,Matched\n", 3, "Check the WMS export and inspection record"),
+    ("0007,A,00482,DEMO-LOT-A,5,2,1,0,Matched\n", 7, "Inspected count differs"),
+    ("0007,A,00482,DEMO-LOT-A,5,2,1,0,Pending\n", 7, "A pending pallet has inspections"),
+    ("0007,A,00482,DEMO-LOT-A,5,2,0,0,Pending\n0007,B,00482,DEMO-LOT-B,5,2,2,0,Matched\n",
+     9, "Other pallets in this inspection have results"),
+])
+def test_weekly_refuses_unreconciled_counts(tmp_path, capsys, row, column, fix):
+    args, output = make_inputs(tmp_path, RECORDS + "0007,00482,Pin height,12/10/2026,mm,1\n", RECONCILED + row)
+    with pytest.raises(SystemExit) as exc:
+        main(args)
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert f"counts.csv: CSV line 2, column {column} " in error
+    assert fix in error
+    assert not output.exists()

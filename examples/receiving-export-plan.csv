@@ -1,0 +1,8 @@
+GRN,LPN,population,sample,Order Line,Inspection Item
+00047107,000701,6,3,010,Pin height at front
+00047107,000702,6,3,010,Pin height at front
+00047107,000701,6,1,010,Pin height at rear
+00047107,000702,6,1,010,Pin height at rear
+00047107,000703,6,3,020,Pin height at front
+00047107,000704,6,3,020,Pin height at front
+00047108,000705,"1,250",12,010,Pin height at front

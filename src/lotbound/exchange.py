@@ -150,7 +150,8 @@ def _invalid_csv_encoding(row: list[str], line: int, header: Optional[list[str]]
 def read_unit_rows(
     path: Path, required: tuple[str, ...], *, optional: tuple[str, ...] = (),
     collapse_header_spaces: bool = False, aliases: Optional[dict[str, str]] = None,
-    skip_blank_rows: bool = False,
+    skip_blank_rows: bool = False, allow_blank: tuple[str, ...] = (),
+    header_locations: Optional[dict[str, CsvLocation]] = None,
 ) -> Iterator[CsvRow]:
     """Stream required fields and present optional columns with their source locations."""
     with path.open("r", encoding="utf-8-sig", errors="surrogateescape", newline="") as stream:
@@ -193,6 +194,11 @@ def read_unit_rows(
                                 f"{path}: CSV header at line {line}, column {name!r}: "
                                 f"missing required header. Add a {name!r} column."
                             )
+                    if header_locations is not None:
+                        header_locations.update(
+                            (name, CsvLocation(path, line, index + 1, header[index]))
+                            for name, index in columns.items()
+                        )
                     fields += tuple(name for name in optional if name in columns)
                     continue
                 if len(row) > len(header):
@@ -203,12 +209,13 @@ def read_unit_rows(
                 values = {}
                 for name in fields:
                     index = columns[name]
-                    if index >= len(row) or not row[index].strip():
+                    value = row[index].strip() if index < len(row) else ""
+                    if not value and name not in allow_blank:
                         raise ValueError(
                             f"{CsvLocation(path, line, index + 1, name)}: "
                             f"missing field. Enter a value in the {name!r} column."
                         )
-                    values[name] = row[index].strip()
+                    values[name] = value
                 yield CsvRow(path, line, columns, values)
         except csv.Error as error:
             raise ValueError(f"{path}: {_invalid_workflow_csv(line, record, error)}") from None

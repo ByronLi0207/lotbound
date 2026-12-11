@@ -558,8 +558,11 @@ def render_weekly_handoff(
     metadata: Sequence[tuple[str, str]],
     columns: Sequence[str],
     rows: Sequence[Sequence[object]],
+    *,
+    title: str = "Weekly receiving handoff",
+    caption: str = "Inspection decisions by receipt",
 ) -> str:
-    """Render a standalone handoff with one row per receipt."""
+    """Render a standalone receiving table with its conclusion and metadata."""
     fields = "\n".join(
         f"        <div><dt>{escape(label)}</dt><dd><bdi>{escape(value)}</bdi></dd></div>"
         for label, value in metadata
@@ -578,7 +581,7 @@ def render_weekly_handoff(
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>LotBound | Weekly receiving handoff</title>
+  <title>LotBound | {escape(title)}</title>
   <link rel="icon" href="data:,">
   <style>{_CSS}
     .weekly-table {{ overflow-x: auto; }}
@@ -591,7 +594,7 @@ def render_weekly_handoff(
   <main>
     <header>LotBound</header>
     <div class="intro">
-      <h1>Weekly receiving handoff</h1>
+      <h1>{escape(title)}</h1>
       <p><strong>{escape(conclusion)}</strong></p>
       <dl class="decision-results">
 {fields}
@@ -599,7 +602,7 @@ def render_weekly_handoff(
     </div>
     <div class="weekly-table" role="region" aria-labelledby="receipt-table-caption" tabindex="0">
       <table>
-        <caption class="sr-only" id="receipt-table-caption">Inspection decisions by receipt</caption>
+        <caption class="sr-only" id="receipt-table-caption">{escape(caption)}</caption>
         <thead>
           <tr>{headings}</tr>
         </thead>
