@@ -417,7 +417,7 @@ Receipt No,Order Line,Part No,Inspection Item,Pallet IDs,Supplier Lot,Inspection
 00047107,010,DEMO-CON-A,Pin height at rear,000701; 000702,DEMO-LOT-A; DEMO-LOT-B,2026-12-08,Insufficient evidence for the exception limit,2,2,12,0,3,9
 ```
 
-An inspection stays pending until the first result arrives. While results are short of the plan, the row shows the actual and planned counts and any exceptions recorded so far. Its upper bound stays blank. The usual decision applies once each pallet has its planned count. Extra results, unmatched keys, and conflicting quantities require a source correction before a handoff can be written.
+An inspection stays pending until the first result arrives. As soon as an exception is recorded, the decision is `Follow inspection procedure`. If inspection has started and there are no exceptions, the decision is `Inspection in progress` until the planned counts are reached. The row shows the actual and planned counts. An upper bound is calculated after all planned results arrive with zero exceptions. Extra results, unmatched keys, and conflicting quantities require a source correction before a handoff can be written.
 
 Choose `.html` for a handoff with source file names, count units, nominal confidence, and the LotBound version above the table. Choose `.csv` for Excel and import numeric IDs as Text. The upper-bound column is omitted when every row has a blank bound.
 

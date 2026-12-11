@@ -114,10 +114,10 @@ def _summarize_receipt(
         raise ValueError(f"{record.location(_LIMIT)}: {error} Check the preset exception limit.") from None
 
     upper = None
-    if using_exports and 0 < inspected < planned:
-        decision = _IN_PROGRESS
-    elif findings:
+    if findings:
         decision = _FOLLOW
+    elif using_exports and 0 < inspected < planned:
+        decision = _IN_PROGRESS
     elif not inspected:
         decision = _PENDING
     else:

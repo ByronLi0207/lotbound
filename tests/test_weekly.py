@@ -324,16 +324,17 @@ def _cutoff_inputs(tmp_path, *, station, first_plan="2", suffix=".csv"):
     return ["weekly-exports", *paths, "--output", str(output)], output
 
 
-def test_weekly_exports_keeps_known_failure_when_another_pallet_has_no_results(tmp_path):
+def test_weekly_exports_keeps_known_failure_when_another_pallet_has_no_results(tmp_path, capsys):
     args, output = _cutoff_inputs(
         tmp_path, station="0007,0012,0005,2026-12-10,PASS\n\n0007,0012,0006,12/10/2026,FAIL\n",
     )
     assert main(args) == 0
     columns = [*DETAIL_HEADER[:3], "Pallet IDs", *DETAIL_HEADER[3:6], "Planned Sample (ea)", *DETAIL_HEADER[6:-1]]
     assert read_handoff(output, columns) == [[
-        "0007", "00482", "Pin height", "0012; 0013", "2026-12-10", "Inspection in progress",
+        "0007", "00482", "Pin height", "0012; 0013", "2026-12-10", "Follow inspection procedure",
         "2", "5", "9", "1", "1",
     ]]
+    assert capsys.readouterr().out.splitlines()[0] == "1 of 1 receipt needs follow-up."
 
 
 def test_weekly_exports_html_names_source_files_and_uses_the_preset_risk(tmp_path):
