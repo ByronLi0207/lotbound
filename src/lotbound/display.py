@@ -1,9 +1,20 @@
 """Format exact risks and confidence levels for terminal and HTML reports."""
 
+import sys
+from codecs import lookup
 from fractions import Fraction
+from io import TextIOWrapper
 from typing import Optional
 
 from .core import AuditResult, Stratum
+
+
+def configure_console_output() -> None:
+    """Escape unsupported characters on legacy stdout encodings."""
+    stream = sys.stdout
+    if (isinstance(stream, TextIOWrapper) and stream.errors in ("strict", "surrogateescape")
+            and lookup(stream.encoding).name != "utf-8"):
+        stream.reconfigure(errors="backslashreplace")
 
 
 def largest_exception_allocation(result: AuditResult) -> Optional[tuple[Stratum, int]]:

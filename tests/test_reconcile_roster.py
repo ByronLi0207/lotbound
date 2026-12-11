@@ -34,10 +34,12 @@ def test_reconcile_serials_preserves_original_keys_and_checks_the_pallet(tmp_pat
         "00007,00010,020,Front,0003,PASS,2026-12-10\n"
         "00009,00040,010,Height,0004,PASS,2026-12-10\n",
     )
-    env = dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0", PYTHONPATH=str(ROOT / "src"))
-    result = subprocess.run([sys.executable, "-m", "lotbound", *args], env=env, capture_output=True)
+    env = dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0",
+               PYTHONIOENCODING="utf-8:surrogateescape", PYTHONPATH=str(ROOT / "src"))
+    result = subprocess.run([sys.executable, "-m", "lotbound", *args], env=env,
+                            capture_output=True, encoding="utf-8")
     assert result.returncode == 0, result.stderr
-    assert result.stdout.decode("utf-8").splitlines() == [
+    assert result.stdout.splitlines() == [
         "4 of 5 inspections need serial review. 2 matched, 3 not inspected, 3 outside the sample.",
         f"Reconciliation written to {output}.",
     ]

@@ -562,6 +562,8 @@ LotBound trims leading and trailing whitespace from stratum names before checkin
 
 `audit` and `verify --plan` recognize `Zone`, `On Hand Units`, `Counted Units`, and `Discrepancies` when the corresponding standard headers are absent. Use `--columns` to specify other headers for missing fields and pass the same mapping when verifying a certificate against that export. When a mapping is used, the output lists the selected headers in `Input columns` or in `input_columns` with `--json`.
 
+Use a separate source column for each field. If a header contains a comma, put double quotes around the entire mapping pair, as in `--columns 'stratum=Area,"sample=Count, checked"'`.
+
 ```sh
 cat > wms-zero.csv <<'CSV'
 Zone,On Hand Units,Counted Units,Discrepancies

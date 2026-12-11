@@ -39,10 +39,12 @@ def test_reconcile_tallies_real_export_shapes_in_c_locale(tmp_path):
         "\n00007,LP-01,S-03,2026/12/10,fAiL\n00009,LP-04,S-04,2026-12-10,PASS\n",
         PLAN + '00007,LP-01,"1,250",3\n00007,LP-02,20,0\n00008,LP-03,5,2\n00009,LP-04,2,1\n',
     )
-    env = dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0", PYTHONPATH=str(ROOT / "src"))
-    result = subprocess.run([sys.executable, "-m", "lotbound", *args], env=env, capture_output=True)
+    env = dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0",
+               PYTHONIOENCODING="utf-8:surrogateescape", PYTHONPATH=str(ROOT / "src"))
+    result = subprocess.run([sys.executable, "-m", "lotbound", *args], env=env,
+                            capture_output=True, encoding="utf-8")
     assert result.returncode == 0, result.stderr
-    assert result.stdout.decode("utf-8").splitlines()[0] == "0 of 4 pallet rows need reconciliation. 1 pending."
+    assert result.stdout.splitlines()[0] == "0 of 4 pallet rows need reconciliation. 1 pending."
     counts = _read_counts(output)
     assert list(counts[0]) == [
         "GRN", "LPN", "SKU", "Supplier Lot", "Lot Size (ea)", "Planned Sample (ea)",

@@ -306,10 +306,12 @@ def test_weekly_exports_hands_off_mixed_inspections_in_c_locale(tmp_path):
         path.write_text((EXAMPLES / name).read_text(encoding="utf-8-sig"), encoding="utf-8-sig")
         paths.append(str(path))
     args = ["weekly-exports", *paths, "--alpha", "0.05", "--output", str(output)]
-    env = dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0", PYTHONPATH=str(ROOT / "src"))
-    result = subprocess.run([sys.executable, "-m", "lotbound", *args], env=env, capture_output=True)
+    env = dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0",
+               PYTHONIOENCODING="utf-8:surrogateescape", PYTHONPATH=str(ROOT / "src"))
+    result = subprocess.run([sys.executable, "-m", "lotbound", *args], env=env,
+                            capture_output=True, encoding="utf-8")
     assert result.returncode == 0, result.stderr
-    assert result.stdout.decode("utf-8").splitlines() == [
+    assert result.stdout.splitlines() == [
         "4 of 4 inspections need follow-up. 1 in progress.", f"Weekly handoff written to {output}.",
     ]
     columns = [

@@ -126,9 +126,13 @@ class _ObservationColumns:
     requested: dict[str, str]
     used: dict[str, str] = field(default_factory=dict, init=False)
 
-    def select(self, header: list[str], columns: dict[str, int], line: int) -> dict[str, str]:
-        aliases = {}
-        occupied = {columns[name] for name in (*_PLAN_HEADER, "lot_id") if name in columns}
+    def select(
+        self, header: list[str], columns: dict[str, int], line: int, *, lot_index: Optional[int],
+    ) -> dict[str, str]:
+        selected = {}
+        occupied = {columns[name]: name for name in _PLAN_HEADER if name in columns}
+        if lot_index is not None:
+            occupied[lot_index] = "lot_id"
         for name, default in _WMS_OBSERVATION_HEADERS.items():
             if name in columns:
                 continue
@@ -136,18 +140,22 @@ class _ObservationColumns:
             index = columns.get(source.casefold())
             if index is None:
                 if name in self.requested:
-                    raise ValueError(f"CSV header at line {line}: --columns mapped {name!r} to {source!r}, "
-                                     "which was not found.")
+                    raise ValueError(
+                        f"CSV header at line {line}, column {name!r}: --columns mapped to {source!r}, "
+                        f"which was not found. Use an existing CSV header or add {source!r}."
+                    )
                 continue
             if index in occupied:
-                raise ValueError(f"CSV header at line {line}: {source!r} is already used for another field. "
-                                 f"Use a separate column for {name!r}.")
-            columns[name] = index
-            occupied.add(index)
-            aliases[name] = header[index].strip()
-        if aliases:
+                raise ValueError(
+                    f"CSV header at line {line}, column {index + 1} ({header[index].strip()!r}): "
+                    f"already used for {occupied[index]!r}. Use a separate column for {name!r}."
+                )
+            selected[name] = index
+            occupied[index] = name
+        columns.update(selected)
+        if selected:
             self.used = {name: header[columns[name]].strip() for name in _PLAN_HEADER if name in columns}
-        return aliases
+        return {name: header[index].strip() for name, index in selected.items()}
 
 
 def _track_record_lines(source: Iterator[str], record: list[str]) -> Iterator[str]:
@@ -168,7 +176,8 @@ def _invalid_workflow_csv(line: int, record: list[str], error: csv.Error) -> Val
         offset = field.end()
     return ValueError(
         f"CSV line {line}, column {column}: Invalid CSV ({error}). "
-        "Check the fields and use matching double quotes around values with commas."
+        "Check the field and use matching double quotes around values with commas. "
+        "Follow a closing quote with a comma or the end of the row."
     )
 
 
@@ -296,7 +305,8 @@ def _read_strata_csv(
     first_line = next(source, "").removeprefix("\ufeff")
     record: list[str] = []
     csv_source: Iterator[str] = chain((first_line,), source)
-    if locations is not None:
+    track_records = locations is not None or observation_columns is not None
+    if track_records:
         csv_source = _track_record_lines(csv_source, record)
     reader = csv.reader(csv_source, skipinitialspace=True, strict=True)
     lines = []
@@ -305,7 +315,7 @@ def _read_strata_csv(
     def records() -> Iterator[tuple[int, list[str]]]:
         nonlocal record_line
         for row in reader:
-            if locations is not None:
+            if track_records:
                 has_data = len(record) > 1 or bool(record[0].strip())
             else:
                 has_data = bool(row) and (len(row) > 1 or bool(row[0].strip()))
@@ -318,7 +328,7 @@ def _read_strata_csv(
     try:
         header_line, header = next(source, (1, []))
         first_data_line = reader.line_num + 1
-        if locations is not None:
+        if track_records:
             encoding_error = _invalid_csv_encoding(header, header_line)
             if encoding_error is not None:
                 raise ValueError(encoding_error)
@@ -331,7 +341,9 @@ def _read_strata_csv(
                     "duplicate header. Give each column a unique name."
                 )
             columns[name] = index
-        aliases = observation_columns.select(header, columns, header_line) if observation_columns is not None else {}
+        lot_index = columns.get("lot_id") if lot is not None else None
+        aliases = (observation_columns.select(header, columns, header_line, lot_index=lot_index)
+                   if observation_columns is not None else {})
         for name in required:
             if name not in columns:
                 fix = f"Add a {name!r} column."
@@ -351,11 +363,9 @@ def _read_strata_csv(
                 "remove this column for assess or use audit for observations."
             )
 
-        lot_index = columns.get("lot_id") if lot is not None else None
-
         def rows() -> Iterator[Stratum]:
             for line, row in source:
-                if locations is not None:
+                if track_records:
                     encoding_error = _invalid_csv_encoding(row, line, header)
                     if encoding_error is not None:
                         raise ValueError(encoding_error)
@@ -452,7 +462,7 @@ def _read_strata_csv(
         label = aliases.get(error.field, error.field)
         raise ValueError(f"CSV line {line}, column {column} ({label!r}): {detail}.{fix}") from None
     except csv.Error as error:
-        if locations is not None:
+        if track_records:
             raise _invalid_workflow_csv(record_line, record, error) from None
         location = f"line {record_line}"
         if reader.line_num > record_line:
@@ -475,7 +485,8 @@ def _read_strata_file(
 ) -> tuple[Stratum, ...]:
     try:
         raw = _read_bytes(path, _CSV_BYTES)
-        encoding_errors = "strict" if locations is None else "surrogateescape"
+        track_records = locations is not None or observation_columns is not None
+        encoding_errors = "surrogateescape" if track_records else "strict"
         stream = StringIO(raw.decode("utf-8", errors=encoding_errors), newline="")
         return _read_strata_csv(
             stream, required, observations, locations=locations, lot=lot,

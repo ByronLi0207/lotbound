@@ -1,5 +1,6 @@
 import csv
 import json
+import os
 import subprocess
 import sys
 from fractions import Fraction
@@ -17,7 +18,10 @@ CHECKLIST_HEADER = "lot_id,stratum,unit_id\n"
 
 
 def run_adapter(*args):
-    return subprocess.run([sys.executable, str(ADAPTER), *map(str, args)], capture_output=True, text=True)
+    return subprocess.run(
+        [sys.executable, str(ADAPTER), *map(str, args)],
+        env=dict(os.environ, PYTHONIOENCODING="utf-8"), capture_output=True, encoding="utf-8",
+    )
 
 
 def save_csv(folder, name, content):
@@ -51,6 +55,21 @@ def test_receiving_exports_one_frame_unit_per_serial_and_counts_each_pallet(tmp_
     ]
     # A hand count of the three source rows gives one on P-01 and two on P-02.
     assert read_csv(population) == [["stratum", "population"], ["P-01", "1"], ["P-02", "2"]]
+
+
+def test_receiving_adapter_reports_success_in_legacy_console_encoding(tmp_path):
+    receipt = "LOT-\u6771"
+    wms = save_csv(tmp_path, "wms.csv", WMS_HEADER + f"{receipt},PCB-01,SUP-1,P-01,TRAY-1,001,0001,1\n")
+    frame = tmp_path / "frame.csv"
+    result = subprocess.run(
+        [sys.executable, str(ADAPTER), "frame", wms.name, "--output", frame.name],
+        cwd=tmp_path, env=dict(os.environ, PYTHONIOENCODING="cp1252:strict"),
+        capture_output=True, encoding="cp1252",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [r"Frame ready for receipt LOT-\u6771: 1 units.", "CSV written to frame.csv."]
+    assert read_csv(frame) == [["lot_id", "stratum", "unit_id"], [receipt, "P-01", "0001"]]
 
 
 def test_floor_checklist_preserves_receipt_and_location_in_checklist_order(tmp_path):

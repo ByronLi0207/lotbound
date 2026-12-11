@@ -87,6 +87,65 @@ def test_audit_maps_wms_headers_after_exact_matches(tmp_path, capsys):
     assert "sample='sample'" in capsys.readouterr().out
 
 
+def test_columns_explains_how_to_quote_a_header_containing_a_comma(tmp_path, capsys):
+    export = plan_file(
+        tmp_path, 'Returns,"1,234",100,0\n',
+        'Aisle,Items Available,"Count, checked",Exceptions recorded\n',
+    )
+    prefix = "stratum=Aisle,population=Items Available,"
+    suffix = ",exceptions=Exceptions recorded"
+    args = ["audit", str(export), "--columns"]
+    with pytest.raises(SystemExit) as exc:
+        main([*args, prefix + 'sample="Count, checked"' + suffix])
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert "pair 4" in error
+    assert 'Quote the entire pair for a header with a comma, for example "sample=Count, checked".' in error
+
+    assert main([*args, prefix + '"sample=Count, checked"' + suffix]) == 0
+    assert "Upper bound: 34 (2.755267%)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("source", "location", "detail"),
+    [
+        ("Available", "column 2 ('Available')", "already used for 'population'. Use a separate column for 'sample'."),
+        ("Scanned", "column 'sample'", "Use an existing CSV header or add 'Scanned'."),
+        ("stratum", "column 'sample'", "--columns mapped to 'stratum', which was not found."),
+    ],
+)
+def test_columns_locates_conflicting_or_missing_sources(tmp_path, capsys, source, location, detail):
+    export = plan_file(tmp_path, "Returns,1234,100,0\n", "\nRoute,Available,Packed,Discrepancies\n")
+    mapping = f"stratum=Route,population=Available,sample={source}"
+    with pytest.raises(SystemExit) as exc:
+        main(["audit", str(export), "--columns", mapping])
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert f"CSV header at line 2, {location}:" in error
+    assert detail in error
+
+
+def test_lot_id_can_supply_a_stratum_when_no_design_uses_it(tmp_path, capsys):
+    export = plan_file(
+        tmp_path, "R-324,1234,100,0\n", "lot_id,On Hand Units,Counted Units,Discrepancies\n",
+    )
+    design = plan_file(tmp_path, "R-324,R-324,1234,100\n", "lot_id,stratum,population,sample\n", filename="design.csv")
+    certificate = tmp_path / "audit.json"
+    mapping = ["--columns", "stratum=lot_id"]
+    assert main(["audit", str(export), *mapping, "--certificate", str(certificate)]) == 0
+    output = capsys.readouterr().out
+    assert "Upper bound: 34 (2.755267%)" in output and "stratum='lot_id'" in output
+    assert main(["verify", str(certificate), "--plan", str(export), *mapping]) == 0
+    assert "Verified result: upper bound 34." in capsys.readouterr().out
+
+    with pytest.raises(SystemExit) as exc:
+        main(["audit", str(export), "--design", str(design), *mapping])
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert "CSV header at line 1, column 1 ('lot_id')" in error
+    assert "already used for 'lot_id'. Use a separate column for 'stratum'." in error
+
+
 def test_audit_binds_certificate_to_the_csv_when_requested(tmp_path, capsys):
     plan = plan_file(tmp_path, "Front,5,4,0\nBack,5,1,0\n")
     certificate = tmp_path / "audit.json"

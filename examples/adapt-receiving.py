@@ -6,6 +6,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
+from lotbound.display import configure_console_output
 from lotbound.exchange import read_unit_rows
 
 
@@ -71,6 +72,7 @@ def station_results(path):
 
 
 def main():
+    configure_console_output()
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("frame", "population", "pick", "result"):

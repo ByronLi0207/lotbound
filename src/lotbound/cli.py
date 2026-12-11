@@ -21,7 +21,7 @@ from .core import (
     DEFAULT_ALPHA, AssessmentResult, AuditResult, Stratum, assess, audit,
     validate_comparison_plans, validate_tolerance,
 )
-from .display import largest_exception_allocation, nominal_percent, percent, risk_relation
+from .display import configure_console_output, largest_exception_allocation, nominal_percent, percent, risk_relation
 from .exchange import (
     ARCHIVE_LABELS, ArchiveRecord, _CERTIFICATE_BYTES, _ObservationColumns, _read_text, certificate_text,
     read_audit_inputs, read_audit_record, read_design_file, read_observations_file,
@@ -60,20 +60,22 @@ def _tolerance_count(value: str) -> int:
 
 
 def _column_mapping(value: str) -> dict[str, str]:
+    syntax = (
+        "Use comma-separated field=header pairs for stratum, population, sample or exceptions. "
+        'Quote the entire pair for a header with a comma, for example "sample=Count, checked".'
+    )
     try:
         pairs = next(csv.reader([value], skipinitialspace=True, strict=True))
     except csv.Error as error:
-        raise argparse.ArgumentTypeError(f"Invalid column mapping: {error}.") from None
+        raise argparse.ArgumentTypeError(f"Invalid column mapping ({error}). {syntax}") from None
     if not pairs:
         raise argparse.ArgumentTypeError("Supply at least one field=header mapping.")
     mapping = {}
-    for pair in pairs:
+    for number, pair in enumerate(pairs, start=1):
         field, _, header = pair.partition("=")
         field, header = field.strip().casefold(), header.strip()
         if field not in OBSERVATION_COLUMNS or not header:
-            raise argparse.ArgumentTypeError(
-                "Use comma-separated field=header pairs for stratum, population, sample or exceptions."
-            )
+            raise argparse.ArgumentTypeError(f"Invalid mapping pair {number}. {syntax}")
         if field in mapping:
             raise argparse.ArgumentTypeError(f"Map {field!r} only once.")
         mapping[field] = header
@@ -775,6 +777,8 @@ def _demo(args: argparse.Namespace) -> None:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    if argv is None:
+        configure_console_output()
     parser = argparse.ArgumentParser(
         prog="lotbound", description="Compute exact finite-lot bounds after zero findings."
     )

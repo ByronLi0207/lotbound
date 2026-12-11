@@ -131,18 +131,21 @@ def exact_bound_for_three_equal_pallets(sample):
     return largest_accepted_total
 
 
-def test_weekly_exports_signoff_in_c_locale(tmp_path):
+def test_weekly_exports_signoff_in_c_locale(tmp_path, monkeypatch):
     electronics_week(tmp_path)
-    output = tmp_path / "handoff.csv"
+    output = tmp_path / "handoff-caf\u00e9.csv"
+    monkeypatch.setenv("PYTHONIOENCODING", "cp1252:strict")
     command = [*weekly_args(tmp_path, output), "--frozen-samples", str(tmp_path / "frozen.csv")]
-    env = dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0", PYTHONPATH=str(ROOT / "src"))
-    result = subprocess.run([sys.executable, "-m", "lotbound", *command], env=env, capture_output=True)
+    env = dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0",
+               PYTHONIOENCODING="utf-8:surrogateescape", PYTHONPATH=str(ROOT / "src"))
+    result = subprocess.run([sys.executable, "-m", "lotbound", *command], env=env,
+                            capture_output=True, encoding="utf-8")
     assert result.returncode == 0, result.stderr
-    conclusion, written = result.stdout.decode("utf-8").splitlines()
+    conclusion, written = result.stdout.splitlines()
     assert conclusion == "5 of 24 inspections need follow-up. 1 in progress. 1 needs frozen sample review."
     assert summary_path(written) == output
     assert sorted(path.name for path in tmp_path.iterdir()) == [
-        "frozen.csv", "handoff.csv", "plan.csv", "records.csv", "station.csv", "wms.csv",
+        "frozen.csv", output.name, "plan.csv", "records.csv", "station.csv", "wms.csv",
     ]
 
     rows = handoff_rows(output)
