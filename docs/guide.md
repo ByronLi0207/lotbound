@@ -185,6 +185,18 @@ Review the planned sample counts in build/warehouse/design.csv.
 
 Add `--details` to show the allocation and risk in the terminal.
 
+If your export lists individual units, use `--from-frame` with the same `lot_id,stratum,unit_id` CSV you will pass to `draw`. LotBound counts one row per unique unit in the lot.
+
+```sh
+lotbound plan examples/unit-frame.csv --from-frame --tolerance-count 4 \
+  --design-out build/frame-design.csv
+```
+
+```text
+Minimum sample: 4 of 10 units for a limit of 4 exceptions.
+Review the planned sample counts in build/frame-design.csv.
+```
+
 ### Check the warehouse design
 
 Check the design before drawing the sample.
@@ -259,7 +271,9 @@ These synthetic receiving records use a design in the format written by `plan --
 Run `lotbound draw --help` to see the required frame, design, seed, and output path. The help begins with this usage line.
 
 ```text
-usage: lotbound draw [-h] --seed SEED --output OUTPUT [--details] frame design
+usage: lotbound draw [-h] --seed SEED --output OUTPUT [--keep-column HEADER]
+                     [--details]
+                     frame design
 ```
 
 ```sh
@@ -272,6 +286,22 @@ Share build/checklist.csv with the inspection team.
 ```
 
 The frame and checklist use `lot_id,stratum,unit_id` for one lot with unique unit IDs. The draw selects units at random within each stratum and selects each unit at most once. Keep the frame, design, and seed to repeat the draw, even if the rows are reordered. Use `--details` for per-stratum counts. For a workflow with real manufacturing records, see the [SECOM line-test case](case-secom.md). For a zero-finding audit of a public data catalog, see the [USGS earthquake case](case-usgs.md). For a comparison of sample plans before a catalog import, see the [USDA Foundation Foods case](case-foundation-foods.md).
+
+Use `--keep-column` for fields the inspection team needs, such as a location or file path, and repeat it for additional headers. This example uses the [design generated from the frame](#plan-a-warehouse-sample) and appends `location` to the standard checklist fields.
+
+```sh
+lotbound draw examples/unit-frame.csv build/frame-design.csv --seed 2026 \
+  --keep-column location --output build/location-checklist.csv
+head -3 build/location-checklist.csv
+```
+
+```text
+Checklist ready for lot RCV-241017-06: 4 of 10 units.
+Share build/location-checklist.csv with the inspection team.
+lot_id,stratum,unit_id,location
+RCV-241017-06,Back,0034727,B-04-01
+RCV-241017-06,Back,0034743,B-04-03
+```
 
 ### Tally the checklist results
 

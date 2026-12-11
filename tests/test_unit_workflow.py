@@ -29,6 +29,53 @@ def tally(checklist, results, design, output, *options):
     return main(["tally", str(checklist), str(results), "--design", str(design), "--output", str(output), *options])
 
 
+def test_plan_from_frame_uses_one_unit_per_row_and_feeds_draw(tmp_path):
+    frame = write_csv(
+        tmp_path, "migration-frame.csv", "lot_id,stratum,unit_id,population,Collection\n"
+        + "".join(f"DIG-W50,{group},{group[0]}-{number},99,Legacy collection\n"
+                  for group in ("Maps", "Posters") for number in range(1, 5)),
+    )
+    design = tmp_path / "design.csv"
+    checklist = tmp_path / "checklist.csv"
+    assert main([
+        "plan", str(frame), "--from-frame", "--tolerance-count", "3", "--design-out", str(design),
+    ]) == 0
+    assert design.read_text(encoding="utf-8").splitlines() == [
+        "stratum,population,sample", "Maps,4,2", "Posters,4,2",
+    ]
+    assert draw(frame, design, checklist) == 0
+    assert Counter(row["stratum"] for row in csv_records(checklist)[1]) == {"Maps": 2, "Posters": 2}
+
+
+def test_draw_keeps_requested_columns_with_the_correct_units_and_tallies(tmp_path):
+    frame = write_csv(
+        tmp_path, "migration-frame.csv",
+        'lot_id,stratum,unit_id,source_path,destination_path,media_type\n'
+        'DIG-W50,Maps,M-1," capture/map, master.tif ",repository/m-1.tif,image/tiff\n'
+        'DIG-W50,Maps,M-2,capture/map-2.tif,,image/tiff\n'
+        'DIG-W50,Maps,M-3,capture/map-3.tif,repository/m-3.tif,image/tiff\n',
+    )
+    design = write_csv(tmp_path, "design.csv", "stratum,population,sample\nMaps,3,2\n")
+    plain, enriched = (tmp_path / f"{name}.csv" for name in ("checklist", "checklist-with-paths"))
+    assert draw(frame, design, plain) == 0
+    assert draw(frame, design, enriched, 54, "--keep-column", "destination_path",
+                "--keep-column", "source_path") == 0
+    plain_header, plain_rows = csv_records(plain)
+    header, rows = csv_records(enriched)
+    assert header == [*plain_header, "destination_path", "source_path"]
+    assert [{name: row[name] for name in plain_header} for row in rows] == plain_rows
+    assert {row["unit_id"]: (row["source_path"], row["destination_path"]) for row in rows} == {
+        "M-1": (" capture/map, master.tif ", "repository/m-1.tif"),
+        "M-2": ("capture/map-2.tif", ""),
+    }
+    results = write_csv(tmp_path, "results.csv", "unit_id,result\nM-1,ok\nM-2,exception\n")
+    observations = tmp_path / "observations.csv"
+    assert tally(enriched, results, design, observations) == 0
+    assert observations.read_text(encoding="utf-8").splitlines() == [
+        "stratum,population,sample,exceptions", "Maps,3,2,1",
+    ]
+
+
 def test_planned_sample_reconciles_and_audit_agrees_with_exhaustive_bound(tmp_path, capsys):
     populations = write_csv(tmp_path, "population.csv", "stratum,population\nReceiving,4\nReturns,4\n")
     units = {

@@ -195,6 +195,7 @@ def read_unit_rows(
     skip_blank_rows: bool = False, allow_blank: tuple[str, ...] = (),
     header_locations: Optional[dict[str, CsvLocation]] = None,
     extra_headers: Optional[dict[str, str]] = None,
+    preserve_fields: tuple[str, ...] = (),
 ) -> Iterator[CsvRow]:
     """Stream named fields and their locations. Collect extra columns on request."""
     with path.open("r", encoding="utf-8-sig", errors="surrogateescape", newline="") as stream:
@@ -260,8 +261,10 @@ def read_unit_rows(
                 values = {}
                 for name in fields:
                     index = columns[name]
-                    value = row[index].strip() if index < len(row) else ""
-                    if not value and name not in allow_blank:
+                    value = row[index] if index < len(row) else ""
+                    if name not in preserve_fields:
+                        value = value.strip()
+                    if not value and name not in allow_blank and name not in preserve_fields:
                         raise ValueError(
                             f"{CsvLocation(path, line, index + 1, name)}: "
                             f"missing field. Enter a value in the {name!r} column."

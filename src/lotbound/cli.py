@@ -29,7 +29,7 @@ from .exchange import (
 )
 from .handoff import publish_audit_directory
 from .inspection import (
-    OBSERVATION_COLUMNS, UNIT_COLUMNS, draw_checklist, read_receipt_details, tally_results,
+    OBSERVATION_COLUMNS, UNIT_COLUMNS, draw_checklist, read_frame_populations, read_receipt_details, tally_results,
 )
 from .planner import plan_sample
 from .reconcile import reconcile_receiving, reconcile_weekly_exports
@@ -329,7 +329,8 @@ def _assess_file(args: argparse.Namespace) -> None:
 
 
 def _plan_sample_file(args: argparse.Namespace) -> None:
-    result = plan_sample(read_population_file(args.populations), args.tolerance_count, args.alpha)
+    read_populations = read_frame_populations if args.from_frame else read_population_file
+    result = plan_sample(read_populations(args.populations), args.tolerance_count, args.alpha)
     if args.design_out is not None:
         rows = ((s.name, s.population, s.sample) for s in result.strata)
         design = _workflow_csv(("stratum", "population", "sample"), rows)
@@ -389,9 +390,15 @@ def _publish_new_workflow_csv(staged: Path, path: Path, label: str) -> None:
 
 
 def _draw_file(args: argparse.Namespace) -> None:
-    lot, population, counts, units = draw_checklist(args.frame, args.design, args.seed)
+    column_labels = tuple(label.strip() for label in args.keep_column)
+    columns = tuple(label.casefold() for label in column_labels)
+    if any(not label.isprintable() for label in column_labels):
+        raise ValueError("--keep-column requires a nonblank, printable CSV header.")
+    if len(set(UNIT_COLUMNS + columns)) != len(UNIT_COLUMNS) + len(columns):
+        raise ValueError("--keep-column requires distinct headers outside lot_id, stratum and unit_id.")
+    lot, population, counts, units = draw_checklist(args.frame, args.design, args.seed, keep_columns=columns)
     _write_outputs(
-        [(args.output, _workflow_csv(UNIT_COLUMNS, units))], protected=(args.frame, args.design),
+        [(args.output, _workflow_csv(UNIT_COLUMNS + column_labels, units))], protected=(args.frame, args.design),
         publish=lambda staged, path: _publish_new_workflow_csv(staged, path, "Checklist"),
     )
     sample = sum(count for _, count in counts)
@@ -792,7 +799,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                       help="include the full miss-probability fraction in text output")
     plan.set_defaults(handler=_assess_file)
     planner = commands.add_parser("plan", help="Find the smallest sample for a zero-finding inspection.")
-    planner.add_argument("populations", type=Path, help="CSV with stratum and population columns")
+    planner.add_argument("populations", type=Path, help="CSV with stratum and population columns, or a frame CSV")
+    planner.add_argument("--from-frame", action="store_true",
+                         help="count units by stratum from a frame with lot_id, stratum and unit_id")
     planner.add_argument("--alpha", action=_StoreOnce, type=_decimal_alpha, default=DEFAULT_ALPHA,
                          help="risk threshold as an exact decimal (default: 0.05)")
     planner.add_argument("--tolerance-count", action=_StoreOnce, type=_tolerance_count, required=True,
@@ -804,6 +813,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     draw.add_argument("design", type=Path, help="design CSV from plan --design-out")
     draw.add_argument("--seed", type=int, required=True, help="integer seed for a repeatable draw")
     draw.add_argument("--output", type=Path, required=True, help="write the sampled units to a new CSV")
+    draw.add_argument("--keep-column", action="append", default=[], metavar="HEADER",
+                      help="copy a named frame column into the checklist (repeatable)")
     draw.add_argument("--details", action="store_true", help="show the seed, generator and per-stratum counts")
     draw.set_defaults(handler=_draw_file)
     tally = commands.add_parser("tally", help="Match inspection results to a checklist and summarize them.")
