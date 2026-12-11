@@ -46,10 +46,10 @@ After installing, run these commands from the root of the clone. Use fresh outpu
 | --- | --- |
 | [Plan a sample](docs/guide.md#plan-a-warehouse-sample) | `lotbound plan examples/warehouse-balanced.csv --tolerance-count 200` |
 | [Check a design](docs/guide.md#check-the-balanced-warehouse-design) | `lotbound assess examples/warehouse-balanced.csv --tolerance-count 200` |
-| [Draw a checklist](docs/guide.md#draw-a-checklist) | `lotbound draw --help` |
-| [Tally the results](docs/guide.md#tally-the-checklist-results) | `lotbound tally --help` |
+| [Draw a checklist](docs/guide.md#draw-a-checklist) | `lotbound draw examples/unit-frame.csv examples/design.csv --seed 2026 --output build/checklist.csv` |
+| [Tally the results](docs/guide.md#tally-the-checklist-results) | `lotbound draw examples/unit-frame.csv examples/design.csv --seed 2026 --output build/tally-checklist.csv && lotbound tally build/tally-checklist.csv examples/unit-results.csv --design examples/design.csv --output build/observations.csv` |
 | [Save a report and certificate](docs/guide.md#publish-a-warehouse-audit) | `lotbound audit examples/plan.csv --tolerance-count 4 --output-dir build/audit` |
-| [Hand off a week of receipts](docs/guide.md#hand-off-a-week-of-receipts) | `lotbound weekly --help` |
+| [Hand off a week of receipts](docs/guide.md#hand-off-a-week-of-receipts) | `lotbound weekly examples/receiving-week-records.csv examples/receiving-week-counts.csv --alpha 0.05 --output build/receiving-week.csv` |
 | [Plan a spot check with real SECOM data](docs/case-secom.md#plan-from-the-supplied-population) | `lotbound plan examples/secom-population.csv --tolerance-count 78` |
 
 The [usage guide](docs/guide.md) has full commands and example output.
