@@ -189,12 +189,16 @@ def read_unit_rows(
                                 "duplicate header. Give each column a unique name."
                             )
                         columns[name] = index
-                    for name in required:
-                        if name not in columns:
-                            raise ValueError(
-                                f"{path}: CSV header at line {line}, column {name!r}: "
-                                f"missing required header. Add a {name!r} column."
-                            )
+                    missing = [name for name in required if name not in columns]
+                    if missing:
+                        expected = []
+                        for name in missing:
+                            alternatives = [alias for alias, target in (aliases or {}).items() if target == name]
+                            expected.append(" or ".join(repr(label) for label in (name, *alternatives)))
+                        raise ValueError(
+                            f"{path}: CSV header at line {line}: missing required headers. "
+                            f"Rename or add columns for {', '.join(expected)}."
+                        )
                     if header_locations is not None:
                         header_locations.update(
                             (name, CsvLocation(path, line, index + 1, header[index]))

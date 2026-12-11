@@ -209,7 +209,10 @@ def weekly_handoff(
     for row in read_unit_rows(
         records_path, (*_RECEIPT_FIELDS, _LIMIT), optional=(_LINE,),
         collapse_header_spaces=True, skip_blank_rows=True,
-        aliases={"grn": _RECEIPT, "sku": "part no", "exception limit (units)": _LIMIT},
+        aliases={
+            "grn": _RECEIPT, "receipt number": _RECEIPT, "sku": "part no", "item number": "part no",
+            "exception limit (units)": _LIMIT,
+        },
     ):
         composite = _LINE in row.values
         key = _inspection_key(row)

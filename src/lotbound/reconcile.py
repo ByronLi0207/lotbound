@@ -32,9 +32,15 @@ def _read_export(
     extra_headers: Optional[dict[str, str]] = None,
 ) -> tuple[list[CsvRow], dict[str, CsvLocation]]:
     headers: dict[str, CsvLocation] = {}
+    header_aliases = {
+        "receipt no": "grn", "receipt number": "grn", "pallet id": "lpn", "pallet number": "lpn",
+        "stratum": "lpn", **(aliases or {}),
+    }
+    if "result" in required:
+        header_aliases["inspection result"] = "result"
     rows = list(read_unit_rows(
         path, (*_KEY, *required), optional=(*_COMPOSITE, *optional),
-        aliases={"receipt no": "grn", "pallet id": "lpn", "stratum": "lpn", **(aliases or {})},
+        aliases=header_aliases,
         collapse_header_spaces=True, skip_blank_rows=True, header_locations=headers,
         allow_blank=("supplier lot",), extra_headers=extra_headers,
     ))
@@ -110,7 +116,10 @@ def _reconcile(
 ) -> Union[_Reconciliation, _WeeklyExports]:
     wms_rows, wms_headers = _read_export(
         wms_path, ("sku", "qty (ea)"), optional=("supplier lot",),
-        aliases={"part no": "sku", "population": "qty (ea)", "lot size (ea)": "qty (ea)"},
+        aliases={
+            "part no": "sku", "item number": "sku", "quantity (ea)": "qty (ea)",
+            "population": "qty (ea)", "lot size (ea)": "qty (ea)",
+        },
     )
     extra_headers: dict[str, str] = {}
     station_rows, station_headers = _read_export(

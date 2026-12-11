@@ -40,13 +40,16 @@ def read_receipt_details(path: Path, lot: Optional[str]) -> dict[str, str]:
 
 
 def inspection_date(row: CsvRow) -> str:
+    value = row["inspection date"]
     for pattern in ("%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y"):
         try:
-            return datetime.strptime(row["inspection date"], pattern).date().isoformat()
+            return datetime.strptime(value, pattern).date().isoformat()
         except ValueError:
             continue
     raise ValueError(
-        f"{row.location('inspection date')}: Enter a valid date as YYYY-MM-DD, YYYY/MM/DD, or M/D/YYYY."
+        f"{row.location('inspection date')}: Enter a valid date as YYYY-MM-DD, YYYY/MM/DD, "
+        f"or month-first M/D/YYYY (received {value!r}). "
+        "For day-first exports, convert the entire date column to YYYY-MM-DD."
     )
 
 

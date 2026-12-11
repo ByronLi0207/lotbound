@@ -336,9 +336,9 @@ DEMO-RCV-101,DEMO-CON-01,Connector pin height,Supports the exception limit,6,0,3
 
 Use a fresh `.html` output path for a report with the source file names, inspection dates, and nominal confidence. In Excel, import numeric-only IDs as Text to keep leading zeros.
 
-- **Records** use `GRN` (or `Receipt No`), `SKU` (or `Part No`), `Inspection Item`, `Inspection Date`, `Measurement Unit`, and the preset `Exception Limit (ea)` (or `Exception Limit (units)`).
+- **Records** use `GRN` (or `Receipt No` or `Receipt Number`), `SKU` (or `Part No` or `Item Number`), `Inspection Item`, `Inspection Date`, `Measurement Unit`, and the preset `Exception Limit (ea)` (or `Exception Limit (units)`).
 - **Counts** use `GRN` (or `Receipt No` or `lot_id`), `LPN` (or `Pallet ID` or `stratum`), `population`, `sample`, and `exceptions`. Copy the rows from each receipt's `tally` output into this file. Fill in the original receipt ID on each row. Include every pallet, even if you sampled no units from it.
-- Header case and extra spaces are ignored. Use dates as `YYYY-MM-DD`, `YYYY/MM/DD`, or month-first `M/D/YYYY`. Use whole counts, such as `1250` or quoted `"1,250.00"`.
+- Header case and extra spaces are ignored. Use the [receiving export date formats](#reconcile-the-pallet-counts-separately) and whole counts, such as `1250` or quoted `"1,250.00"`.
 
 Use the same preset `--alpha` for all receipts. The command checks the counts and assumes the inspections were reconciled against their fixed designs. It lists exceptions first, followed by insufficient evidence and inspections with no units checked. The basic handoff always includes `Upper Bound (ea)`. It leaves the cell blank for inspections with exceptions or inspections still pending. A written handoff exits 0 with or without findings.
 
@@ -382,7 +382,9 @@ Save three local CSVs for the same reporting period. The [WMS export](../example
 
 Match all three by the original `GRN` and `LPN` when each receipt has one inspection. For multiple order lines or inspection items, include `Order Line` and `Inspection Item` in the station, preset plan, and inspection records. Include `Order Line` in WMS. If WMS has no inspection item, its pallet quantities apply to each item on that order line. Include `Inspection Item` in WMS to link each quantity to a specific item. The handoff preserves receipt, order line, part, and inspection item.
 
-Header case and extra spaces are ignored. Save the files as UTF-8. Counts are whole units, such as `1250` or quoted `"1,250"`. Use a point for decimals. Dates can be `YYYY-MM-DD`, `YYYY/MM/DD`, or month-first `M/D/YYYY`. In Excel, import numeric IDs as Text to preserve leading zeros.
+`Receipt Number` and `Pallet Number` also work for `GRN` and `LPN`. In WMS, `Item Number` and `Quantity (ea)` work for `SKU` and `Qty (ea)`. In station results, `Inspection Result` works for `Result`.
+
+Header case and extra spaces are ignored. Save as UTF-8 CSV, with or without a BOM. Counts are whole units, such as `1250` or quoted `"1,250"`. Use a point for decimals. Use `YYYY-MM-DD` or `YYYY/MM/DD` for dates. Slash dates with the year last are read month first (`M/D/YYYY`). For day-first exports, convert the entire date column to `YYYY-MM-DD` (for example, `10/12/2026` becomes `2026-12-10`). In Excel, import numeric IDs as Text to preserve leading zeros.
 
 ```sh
 lotbound reconcile examples/receiving-export-wms.csv examples/receiving-export-station.csv \
@@ -445,7 +447,7 @@ Receipt No,Order Line,Part No,Inspection Item,Pallet IDs,Supplier Lot,Inspection
 
 An inspection stays pending until the first result arrives. As soon as an exception is recorded, the decision is `Follow inspection procedure`. If inspection has started and there are no exceptions, the decision is `Inspection in progress` until the planned counts are reached. The row shows the actual and planned counts. An upper bound is calculated after all planned results arrive with zero exceptions. Extra results, unmatched keys, and conflicting quantities require a source correction before a handoff can be written.
 
-Choose `.html` for a handoff with source file names, count units, nominal confidence, and the LotBound version above the table. Choose `.csv` for Excel and import numeric IDs as Text. The upper-bound column is omitted when every row has a blank bound.
+Choose `.html` for a handoff with source file names, count units, nominal confidence, and the LotBound version above the table. Add `--include-failures` to include the failed serials and their station measurements. Choose `.csv` for Excel and import numeric IDs as Text. The upper-bound column is omitted when every row has a blank bound.
 
 ### Check the frozen list of serials
 

@@ -155,6 +155,27 @@ def test_weekly_keeps_existing_output(tmp_path, capsys):
     assert output.read_text(encoding="utf-8") == "Keep this\n"
 
 
+def test_weekly_date_error_explains_how_to_convert_a_day_first_export(tmp_path, capsys):
+    records = RECORDS + "01,02,Seal seating,30/11/2026,mm,1\n02,03,Seal seating,10/12/2026,mm,1\n"
+    args, output = make_inputs(tmp_path, records, COUNTS + "01,P1,2,2,0\n02,P2,2,2,0\n")
+    with pytest.raises(SystemExit) as exc:
+        main(args)
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert "records.csv: CSV line 2, column 4 ('inspection date')" in error
+    assert "'30/11/2026'" in error
+    assert "month-first M/D/YYYY" in error
+    assert "convert the entire date column to YYYY-MM-DD" in error
+    assert not output.exists()
+
+    corrected = records.replace("30/11/2026", "2026-11-30").replace("10/12/2026", "2026-12-10")
+    Path(args[1]).write_text(corrected, encoding="utf-8-sig")
+    assert main([*args, "--receiving-details"]) == 0
+    with output.open(encoding="utf-8-sig", newline="") as handle:
+        dates = {row["Receipt No"]: row["Inspection Date"] for row in csv.DictReader(handle)}
+    assert dates == {"01": "2026-11-30", "02": "2026-12-10"}
+
+
 DETAIL_HEADER = [
     "Receipt No", "Part No", "Inspection Item", "Inspection Date", "Decision",
     "Inspected (ea)", "Lot Size (ea)", "Exceptions (ea)", "Exception Limit (ea)", "Upper Bound (ea)",

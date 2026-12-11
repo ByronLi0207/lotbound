@@ -56,6 +56,38 @@ def summary_path(line):
     return Path(line[len(prefix):-1])
 
 
+@pytest.mark.parametrize(("source", "header", "alias"), [
+    ("wms", "GRN", "Receipt Number"),
+    ("wms", "LPN", "Pallet Number"),
+    ("wms", "SKU", "Item Number"),
+    ("wms", "Qty (ea)", "Quantity (ea)"),
+    ("station", "Result", "Inspection Result"),
+    ("records", "GRN", "Receipt Number"),
+    ("records", "SKU", "Item Number"),
+])
+def test_weekly_exports_accepts_spreadsheet_header_aliases(tmp_path, source, header, alias):
+    exports = {
+        "records": (
+            ("GRN", "SKU", "Inspection Item", "Inspection Date", "Measurement Unit", "Exception Limit (ea)"),
+            ("0007", "00482", "Seal seating", "2026-12-11", "mm", 1),
+        ),
+        "wms": (("GRN", "LPN", "SKU", "Qty (ea)", "Supplier Lot"), ("0007", "0001", "00482", "2.00", "")),
+        "station": (("GRN", "LPN", "Serial Number", "Result"), ("0007", "0001", "B-001", "PASS")),
+        "plan": (("GRN", "LPN", "sample"), ("0007", "0001", 1)),
+    }
+    for name, (columns, row) in exports.items():
+        with (tmp_path / f"{name}.csv").open("w", encoding="utf-8-sig", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow([*(alias if name == source and column == header else column for column in columns), ""])
+            writer.writerow([*row, ""])
+
+    output = tmp_path / "handoff.csv"
+    assert main(weekly_args(tmp_path, output)) == 0
+    row, = handoff_rows(output)
+    assert (row["Receipt No"], row["Part No"], row["Pallet IDs"]) == ("0007", "00482", "0001")
+    assert (row["Lot Size (ea)"], row["Inspected (ea)"], row["Upper Bound (ea)"]) == ("2", "1", "1")
+
+
 def electronics_week(folder):
     """Synthetic receiving exports for a Friday cutoff."""
     exports = {name: [] for name in HEADERS}

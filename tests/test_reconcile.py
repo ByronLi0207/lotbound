@@ -155,6 +155,22 @@ def test_reconcile_html_reports_sources_and_escapes_values(tmp_path):
         assert label in html
 
 
+def test_reconcile_reports_all_missing_headers_and_accepted_names(tmp_path, capsys):
+    args, output = _inputs(tmp_path, "\nShipment,Handling Unit,SKU,On Hand\n07,P1,A,3\n", STATION, PLAN)
+
+    with pytest.raises(SystemExit) as error:
+        main(args)
+
+    message = capsys.readouterr().err
+    assert error.value.code == 2
+    assert "wms.csv: CSV header at line 2" in message
+    assert "Rename or add" in message
+    for name in ("grn", "receipt no", "lpn", "pallet id", "qty (ea)", "population", "lot size (ea)"):
+        assert repr(name) in message
+    assert "'sku'" not in message
+    assert not output.exists()
+
+
 @pytest.mark.parametrize(("wms", "station", "plan", "location", "fix"), [
     (WMS + "07,P1,A,S1,3\n07,P1,A,S1,3\n", STATION, PLAN, "wms.csv: CSV line 3, column 2", "one row per pallet key"),
     (WMS + "07,P1,A,S1,3\n", STATION, PLAN + "07,P1,3,0\n07,P1,3,1\n",
